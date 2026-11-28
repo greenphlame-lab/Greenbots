@@ -187,6 +187,33 @@ bool RequestGoalAction::Execute(Event& event)
 bool RequestGoalAction::isUseful()
 {
     silvermoon::BrainTimer brainTimer(silvermoon::BrainMicros());
+    // 1.8.9 diagnostic (S: Chino "travelling to no destination" - the brain made no decision for him for
+    // 10+ minutes while 800 other bots were fine): your characters log, at most once a minute, why the
+    // goal search won't start
+    if (SilvermoonIsOwn(bot))
+    {
+        static std::mutex whyLock;
+        static std::unordered_map<uint32, time_t> whyAt;
+        bool log = false;
+        {
+            std::lock_guard<std::mutex> guard(whyLock);
+            time_t& at = whyAt[bot->GetGUIDLow()];
+            if (time(nullptr) - at >= MINUTE)
+            {
+                at = time(nullptr);
+                log = true;
+            }
+        }
+        if (log)
+        {
+            TravelTarget* t = AI_VALUE(TravelTarget*, "travel target");
+            sLog.outBasic("Silvermoon: %s goal search check: battleground %d, travel allowed %d, grouped %d, can move %d, trip status %u (forced %d), retry in %d s, brain %d",
+                bot->GetName(), bot->InBattleGround() ? 1 : 0, ai->AllowActivity(TRAVEL_ACTIVITY) ? 1 : 0,
+                (bot->GetGroup() && bot->GetGroup()->GetMembersCount() > 1) ? 1 : 0, AI_VALUE(bool, "can move around") ? 1 : 0,
+                uint32(t->GetStatus()), t->IsForced() ? 1 : 0, AI_VALUE2(int, "manual int", "silvermoon goal retry at") - int(time(nullptr)),
+                ai->HasStrategy("silvermoon brain", BotState::BOT_STATE_NON_COMBAT) ? 1 : 0);
+        }
+    }
     if (bot->InBattleGround() || !ai->AllowActivity(TRAVEL_ACTIVITY))
         return false;
     // Phase 1 is for solo bots: a group (even one this bot leads) keeps the stock travel logic
