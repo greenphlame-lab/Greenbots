@@ -339,6 +339,17 @@ bool ai::SilvermoonQueueCommand(Player* bot, std::string const& param, std::stri
             reply = "Moved up.";
         }
     }
+    else if (verb == "chain")
+    {
+        // 1.8.8 (S: "make the complete whole chain toggle be by quest"): "chain N" switches step N's
+        // whole-chain setting on or off
+        uint32 n = 0;
+        ss >> n;
+        if (!n || n > q.steps.size() || q.steps[n - 1].kind != AQ_QUEST)
+            return false;
+        q.steps[n - 1].b = q.steps[n - 1].b ? 0 : 1;
+        reply = Label(q.steps[n - 1]) + (q.steps[n - 1].b ? ": whole chain on." : ": this quest only.");
+    }
     else if (verb == "clear")
     {
         q.steps.clear();
@@ -540,4 +551,41 @@ int ai::SilvermoonQueueStep(Player* bot, uint8_t& kind, uint32_t& id)
     if (changed)
         Save(guid, q);
     return result;
+}
+
+void ai::SilvermoonQueueHandIn(Player* bot)
+{
+    if (!bot || !bot->IsAlive() || bot->IsInCombat() || bot->IsTaxiFlying() || !SilvermoonIsOwn(bot))
+        return;
+    PlayerbotAI* ai = bot->GetPlayerbotAI();
+    uint32 questId = SilvermoonQueueFetchQuest(bot);
+    if (!ai || !questId || bot->GetQuestStatus(questId) != QUEST_STATUS_COMPLETE)
+        return;
+    Creature* ender = nullptr;
+    float best = 20.0f;
+    for (ObjectGuid const& g : ai->GetAiObjectContext()->GetValue<std::list<ObjectGuid>>("nearest npcs")->Get())
+    {
+        Creature* c = bot->GetMap()->GetCreature(g);
+        if (!c || !c->IsAlive())
+            continue;
+        bool ends = false;
+        auto bounds = sObjectMgr.GetCreatureQuestInvolvedRelationsMapBounds(c->GetEntry());
+        for (auto it = bounds.first; it != bounds.second && !ends; ++it)
+            ends = it->second == questId;
+        if (ends && bot->GetDistance(c) < best)
+        {
+            ender = c;
+            best = bot->GetDistance(c);
+        }
+    }
+    if (!ender)
+        return;
+    if (best > INTERACTION_DISTANCE - 1.0f)
+    {
+        if (!bot->IsMoving())
+            bot->GetMotionMaster()->MovePoint(0, ender->GetPositionX(), ender->GetPositionY(), ender->GetPositionZ(), FORCED_MOVEMENT_RUN);
+        return;
+    }
+    sLog.outBasic("Silvermoon: %s hands in queued quest %u at %s", bot->GetName(), questId, ender->GetName());
+    ai->DoSpecificAction("talk to quest giver", Event("silvermoon queue", ender->GetObjectGuid()), true);
 }

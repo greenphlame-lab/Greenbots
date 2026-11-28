@@ -100,6 +100,7 @@ using namespace MaNGOS;
 #include "Chat/Chat.h"
 #include "playerbot/strategy/silvermoon/Policies.h"
 #include "playerbot/strategy/silvermoon/Professions.h"
+#include "playerbot/strategy/silvermoon/ActionQueue.h"
 #include <tuple>
 #include <cmath>
 #include "playerbot/silvermoon/Crowd.h"
@@ -3669,6 +3670,7 @@ void RandomPlayerbotMgr::SilvermoonFastProcessBot(Player* player, PlayerbotAI* a
     SilvermoonRecoveryTick(player);
     SilvermoonRoguePoisons(player);     // 1.8.1: rogues learn, make and carry poisons
     SilvermoonBagVendorTrip(player);    // 1.8.3: your always-online alts' "vendor when N slots free"
+    SilvermoonQueueHandIn(player);      // 1.8.8: queued quest done and its ender in reach - hand it in
     // crafting in the field (1.8.4, S: "give me something measurable" - craft skills barely moved: Alchemy
     // averaged 4 across 245 bots, 17 crafts by 12 bots in 3 hours): the craft pass only ran while resting
     // in a town, and random bots rarely rest there. Now also every 20 minutes anywhere, out of combat,

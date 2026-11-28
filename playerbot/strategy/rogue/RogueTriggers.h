@@ -104,8 +104,11 @@ namespace ai
                 if (!AI_VALUE(bool, "has attackers") && !AI_VALUE(bool, "has enemy player targets"))
                 {
                     // 1.8.7: on a trip, stealth comes off so it travels at full speed
-                    if (AI_VALUE(TravelTarget*, "travel target")->GetStatus() == TravelStatus::TRAVEL_STATUS_TRAVEL)
-                        return true;
+                    {
+                        TravelTarget* trip = AI_VALUE(TravelTarget*, "travel target");
+                        if (trip->IsActive() && trip->GetStatus() != TravelStatus::TRAVEL_STATUS_WORK)
+                            return true;
+                    }
                     if (AI_VALUE2(bool, "moving", "self target"))
                     {
                         if (ai->GetMaster())
@@ -148,8 +151,14 @@ namespace ai
             // over"): on a trip, a mob near the road made it stealth (stopping it), then moving made it
             // unstealth, then the mob made it stealth again - it never got anywhere. No stealthing while a
             // trip is under way; it stealths at the destination as usual.
-            if (!bot->InBattleGround() && AI_VALUE(TravelTarget*, "travel target")->GetStatus() == TravelStatus::TRAVEL_STATUS_TRAVEL)
-                return false;
+            // (1.8.8, S: "still random stealthing while en route": the trip also sits in READY and COOLDOWN
+            // between legs - any active trip short of the destination counts)
+            if (!bot->InBattleGround())
+            {
+                TravelTarget* trip = AI_VALUE(TravelTarget*, "travel target");
+                if (trip->IsActive() && trip->GetStatus() != TravelStatus::TRAVEL_STATUS_WORK)
+                    return false;
+            }
 
             Unit* target = ai->GetUnit(AI_VALUE(ObjectGuid, "enemy player target"));
             if (!target)

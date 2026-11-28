@@ -44,4 +44,7 @@ namespace ai
     uint32_t SilvermoonQueueGrindEntry(Player* bot);
     // the quest / creature the top step needs fetched from afar (for the goal search), 0 when none
     uint32_t SilvermoonQueueFetchQuest(Player* bot);
+    // 1.8.8 (S: "right next to turn in but won't complete quest in queue"): the queued quest is done and
+    // its quest ender stands within 20 yards - walk up and hand it in
+    void SilvermoonQueueHandIn(Player* bot);
 }
