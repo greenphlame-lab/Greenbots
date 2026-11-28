@@ -21,6 +21,9 @@
 #include <set>
 #include <algorithm>
 #include <mutex>
+#include <map>
+#include <cmath>
+#include "Database/DatabaseEnv.h"
 #include <unordered_map>
 #include "ActionQueue.h"
 
@@ -1323,6 +1326,91 @@ bool ChooseGoalAction::Execute(Event& event)
                     fitting.push_back(g);
                     fitting.back().score.score = std::max(fitting.back().score.score, 1.0f) * 1000.0f;
                     fitting.back().score.reason = "queue: " + fitting.back().score.reason;
+                }
+            }
+            // 1.8.9 (S: "it's specific to the queue - toggling auto and queue off had him resume moving"):
+            // the destination search sometimes doesn't offer the queued quest's giver or turn-in at all (Chino,
+            // Simple Subterfugin' done, Onin MacHammar at Gnomeregan: no brain decision for 10+ minutes). Then
+            // the bot goes straight to the nearest spawn of the NPC that hands the quest out (not taken yet)
+            // or takes it back (done), as a forced trip
+            if (fitting.empty() && qKind == AQ_QUEST)
+            {
+                QuestStatus qs = bot->GetQuestStatus(qId);
+                bool handIn = qs == QUEST_STATUS_COMPLETE;
+                bool pickUp = qs == QUEST_STATUS_NONE && !bot->GetQuestRewardStatus(qId);
+                if (handIn || pickUp)
+                {
+                    struct NpcSpot { uint32 map; float x, y, z; std::string name; };
+                    static std::mutex spotLock;
+                    static std::map<std::pair<uint32, bool>, std::vector<NpcSpot>> spotCache;
+                    std::vector<NpcSpot> spots;
+                    {
+                        std::lock_guard<std::mutex> guard(spotLock);
+                        auto key = std::make_pair(qId, handIn);
+                        auto it = spotCache.find(key);
+                        if (it == spotCache.end())
+                        {
+                            std::vector<NpcSpot>& out = spotCache[key];
+                            if (auto r = WorldDatabase.PQuery("SELECT c.map, c.position_x, c.position_y, c.position_z, t.Name FROM %s r "
+                                "JOIN creature c ON c.id = r.id JOIN creature_template t ON t.entry = r.id WHERE r.quest = %u",
+                                handIn ? "creature_involvedrelation" : "creature_questrelation", qId))
+                            {
+                                do
+                                {
+                                    Field* f = r->Fetch();
+                                    out.push_back({ f[0].GetUInt32(), f[1].GetFloat(), f[2].GetFloat(), f[3].GetFloat(), f[4].GetCppString() });
+                                } while (r->NextRow());
+                            }
+                            it = spotCache.find(key);
+                        }
+                        spots = it->second;
+                    }
+                    NpcSpot const* best = nullptr;
+                    float bestDist = 0.0f;
+                    for (NpcSpot const& sp : spots)
+                    {
+                        if (sp.map != bot->GetMapId())
+                            continue;
+                        float d = std::hypot(sp.x - bot->GetPositionX(), sp.y - bot->GetPositionY());
+                        if (!best || d < bestDist)
+                        {
+                            best = &sp;
+                            bestDist = d;
+                        }
+                    }
+                    if (best && bestDist > INTERACTION_DISTANCE)
+                    {
+                        travelTarget->SetStatus(TravelStatus::TRAVEL_STATUS_NONE);
+                        TemporaryTravelDestination* spot = new TemporaryTravelDestination(WorldPosition(best->map, best->x, best->y, best->z));
+                        TravelTarget newTarget = TravelTarget(ai);
+                        newTarget.SetRelevance(AI_VALUE2(int, "manual int", "future travel relevance"));
+                        newTarget.SetTarget(spot, spot->GetPosition());
+                        Player* requester = event.getOwner() ? event.getOwner() : (GetMaster() ? GetMaster() : bot);
+                        travelTarget->SetConditions({});
+                        SET_AI_VALUE2(std::string, "manual string", "future travel condition", "");
+                        setNewTarget(requester, &newTarget, travelTarget);
+                        travelTarget->SetExpireIn(uint32(std::max(10.0f * MINUTE, bestDist / 5.0f + 5.0f * MINUTE) * IN_MILLISECONDS));
+                        travelTarget->SetForced(true);
+                        SilvermoonScoredGoal g;
+                        g.destination = spot;
+                        g.position = spot->GetPosition();
+                        g.kind = handIn ? GoalKind::QuestTurnIn : GoalKind::QuestGiver;
+                        g.score.score = 1.0f;
+                        g.score.reason = std::string("queue: ") + (handIn ? "hand in at " : "pick up from ") + best->name + " (direct)";
+                        SilvermoonLogDecision(bot, g, nullptr, nullptr);
+                        SET_AI_VALUE2(int, "manual int", "silvermoon goal kind", int(g.kind) + 1);
+                        return true;
+                    }
+                }
+                // nothing to walk to: say so (once a minute) instead of waiting silently
+                static std::mutex noFitLock;
+                static std::unordered_map<uint32, time_t> noFitAt;
+                std::lock_guard<std::mutex> guard(noFitLock);
+                time_t& at = noFitAt[bot->GetGUIDLow()];
+                if (time(nullptr) - at >= MINUTE)
+                {
+                    at = time(nullptr);
+                    sLog.outBasic("Silvermoon: %s queued quest %u (status %u): no goal found for it among %u candidates", bot->GetName(), qId, uint32(qs), uint32(goals.size()));
                 }
             }
             if (!fitting.empty())
