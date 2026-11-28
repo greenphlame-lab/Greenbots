@@ -6707,6 +6707,11 @@ std::pair<uint32, uint32> PlayerbotAI::GetPriorityBracket(ActivePiorityType type
 
 bool PlayerbotAI::AllowActive(ActivityType activityType)
 {
+    // Silvermoon 1.8.10 (S: Chino reached Gnomeregan but couldn't find Onin; his log showed "travel
+    // allowed 0" - the busy-server throttle paused his trips like a random bot's): your characters
+    // are never paused
+    if (ai::SilvermoonIsOwn(bot))
+        return true;
     ActivePiorityType type = GetPriorityType();
 
     if (activityType == DETAILED_MOVE_ACTIVITY)

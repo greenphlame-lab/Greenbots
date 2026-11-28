@@ -5,6 +5,9 @@
 #include "playerbot/TravelNode.h"
 #include "Globals/ObjectMgr.h"
 #include "Server/SQLStorages.h"
+#include "Grids/GridNotifiers.h"
+#include "Grids/GridNotifiersImpl.h"
+#include "Grids/CellImpl.h"
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
@@ -561,11 +564,21 @@ void ai::SilvermoonQueueHandIn(Player* bot)
     uint32 questId = SilvermoonQueueFetchQuest(bot);
     if (!ai || !questId || bot->GetQuestStatus(questId) != QUEST_STATUS_COMPLETE)
         return;
+    // 1.8.10 (S: "struggling to find the quest giver - can he not use the ? on his minimap"): the quest
+    // ender is looked for within 80 yards (minimap range) of every creature around, not just the ones
+    // the bot already noticed, and walked to wherever it stands
     Creature* ender = nullptr;
-    float best = 20.0f;
-    for (ObjectGuid const& g : ai->GetAiObjectContext()->GetValue<std::list<ObjectGuid>>("nearest npcs")->Get())
+    float best = 80.0f;
+    std::list<Creature*> around;
+    MaNGOS::AnyUnitInObjectRangeCheck check(bot, 80.0f);
+    std::list<Unit*> units;
+    MaNGOS::UnitListSearcher<MaNGOS::AnyUnitInObjectRangeCheck> searcher(units, check);
+    Cell::VisitAllObjects(bot, searcher, 80.0f);
+    for (Unit* u : units)
+        if (u->GetTypeId() == TYPEID_UNIT)
+            around.push_back((Creature*)u);
+    for (Creature* c : around)
     {
-        Creature* c = bot->GetMap()->GetCreature(g);
         if (!c || !c->IsAlive())
             continue;
         bool ends = false;
