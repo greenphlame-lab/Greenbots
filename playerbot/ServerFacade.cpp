@@ -7,6 +7,9 @@
 #include "PlayerbotAI.h"
 
 #include "MotionGenerators/TargetedMovementGenerator.h"
+#include <mutex>
+#include <unordered_map>
+#include <cmath>
 
 ServerFacade::ServerFacade() {}
 ServerFacade::~ServerFacade() {}
@@ -94,6 +97,23 @@ void ServerFacade::SetFacingTo(Unit* unit, float angle, bool force)
     // the way movement reaches your client.
     bool ownClient = unit->GetTypeId() == TYPEID_PLAYER && ((Player*)unit)->GetPlayerbotAI() &&
         ((Player*)unit)->GetPlayerbotAI()->IsRealPlayer();
+    // 1.8.8 (S: "game seems to be crashing a bit" - the client froze twice, Warden timeouts): the turn
+    // reaches your client as a movement packet, which went out on every facing check in combat. At most
+    // one a second now, and only for a real change of direction (over ~20 degrees)
+    if (ownClient)
+    {
+        static std::mutex faceLock;
+        static std::unordered_map<uint32, uint32> lastFace;
+        uint32 now = WorldTimer::getMSTime();
+        float diff = std::fabs(unit->GetOrientation() - angle);
+        if (diff > M_PI_F) diff = 2 * M_PI_F - diff;
+        std::lock_guard<std::mutex> guard(faceLock);
+        uint32& last = lastFace[unit->GetGUIDLow()];
+        if (diff < 0.35f || now - last < 1000)
+            ownClient = false;
+        else
+            last = now;
+    }
     if ((!force && !unit->IsStopped()) || ownClient) unit->SetFacingTo(angle);
     else
     {
