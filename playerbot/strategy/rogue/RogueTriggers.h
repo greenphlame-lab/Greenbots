@@ -165,7 +165,10 @@ namespace ai
             {
                 target = ai->GetUnit(AI_VALUE(ObjectGuid, "grind target"));
             }
-            if (!target)
+            // 1.8.9 (S: "still stealthing and unstealthing"): a solo rogue stealths only for the mob it means
+            // to pull (its grind target) or an enemy player - the "dps target" left over from the last fight
+            // kept stealth flicking on whenever the bot paused
+            if (!target && bot->GetGroup())
             {
                 target = ai->GetUnit(AI_VALUE(ObjectGuid, "dps target"));
             }
