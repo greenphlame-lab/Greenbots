@@ -4269,6 +4269,57 @@ static void SilvermoonMailInPassing(Player* player)
                 else
                 {
                     uint32 before = player->GetMailSize();
+                    // 1.8.14 (S: "add a spot to clean their inventory before hitting the mailbox"): mail is only taken
+                    // with room in the bags. Grey junk goes first - cheapest first - until the letters' items fit;
+                    // if they still don't, the bot is sent to a vendor to sell up and comes back for the rest
+                    {
+                        uint32 incoming = 0;
+                        time_t mailNow = time(nullptr);
+                        for (PlayerMails::iterator itr = player->GetMailBegin(); itr != player->GetMailEnd(); ++itr)
+                            if ((*itr)->state != MAIL_STATE_DELETED && mailNow >= (*itr)->deliver_time && (*itr)->has_items)
+                                incoming += uint32((*itr)->items.size());
+                        auto freeSlots = [&]()
+                        {
+                            uint32 free = 0;
+                            for (uint8 slot = INVENTORY_SLOT_ITEM_START; slot < INVENTORY_SLOT_ITEM_END; ++slot)
+                                if (!player->GetItemByPos(INVENTORY_SLOT_BAG_0, slot))
+                                    ++free;
+                            for (uint8 b = INVENTORY_SLOT_BAG_START; b < INVENTORY_SLOT_BAG_END; ++b)
+                                if (Bag* bag = (Bag*)player->GetItemByPos(INVENTORY_SLOT_BAG_0, b))
+                                    if (!bag->GetProto() || bag->GetProto()->BagFamily == 0)   // ordinary bags only
+                                        free += bag->GetFreeSlots();
+                            return free;
+                        };
+                        uint32 room = freeSlots();
+                        if (incoming > room)
+                        {
+                            std::vector<std::pair<uint32, Item*>> junk;
+                            for (uint8 slot = INVENTORY_SLOT_ITEM_START; slot < INVENTORY_SLOT_ITEM_END; ++slot)
+                                if (Item* it = player->GetItemByPos(INVENTORY_SLOT_BAG_0, slot))
+                                    if (it->GetProto()->Quality == ITEM_QUALITY_POOR)
+                                        junk.push_back({ it->GetProto()->SellPrice * it->GetCount(), it });
+                            for (uint8 b = INVENTORY_SLOT_BAG_START; b < INVENTORY_SLOT_BAG_END; ++b)
+                                if (Bag* bag = (Bag*)player->GetItemByPos(INVENTORY_SLOT_BAG_0, b))
+                                    for (uint32 j = 0; j < bag->GetBagSize(); ++j)
+                                        if (Item* it = bag->GetItemByPos(j))
+                                            if (it->GetProto()->Quality == ITEM_QUALITY_POOR)
+                                                junk.push_back({ it->GetProto()->SellPrice * it->GetCount(), it });
+                            std::sort(junk.begin(), junk.end(), [](auto const& x, auto const& y) { return x.first < y.first; });
+                            uint32 dropped = 0;
+                            for (auto const& [value, it] : junk)
+                            {
+                                if (incoming <= room)
+                                    break;
+                                player->DestroyItem(it->GetBagSlot(), it->GetSlot(), true);
+                                ++room;
+                                ++dropped;
+                            }
+                            if (dropped)
+                                sLog.outBasic("Silvermoon: %s threw out %u grey items to make room for its mail", player->GetName(), dropped);
+                            if (incoming > room)
+                                ai::SilvermoonBrainGoOrder(player, UNIT_NPC_FLAG_VENDOR, "a vendor (to make room for its mail)");
+                        }
+                    }
                     ai->DoSpecificAction("mail", Event("rpg action", "take"), true);
                     sLog.outBasic("Silvermoon: %s took its mail at a mailbox in passing (%u letters, %u left)", player->GetName(), before, uint32(player->GetMailSize()));
                 }
