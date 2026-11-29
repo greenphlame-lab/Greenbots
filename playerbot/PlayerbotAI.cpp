@@ -6710,7 +6710,8 @@ bool PlayerbotAI::AllowActive(ActivityType activityType)
     // Silvermoon 1.8.10 (S: Chino reached Gnomeregan but couldn't find Onin; his log showed "travel
     // allowed 0" - the busy-server throttle paused his trips like a random bot's): your characters
     // are never paused
-    if (ai::SilvermoonIsOwn(bot))
+    // 1.8.13 (S: Mommy "not moving" - her goal search showed "travel allowed 0" four times in 15 minutes, and Chino's too): the check above flickered off; no character of yours (any non-random bot) is ever paused
+    if (ai::SilvermoonIsOwn(bot) || !sRandomPlayerbotMgr.IsRandomBot(bot))
         return true;
     ActivePiorityType type = GetPriorityType();
 
