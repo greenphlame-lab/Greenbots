@@ -277,8 +277,10 @@ bool ai::SilvermoonBestRelocate(Player* bot, PlayerbotAI* ai, float bestLocalSco
             if (zoneId == avoided)
                 continue;                               // died to players there twice lately
         }
-        // stuck at its level: somewhere other than the zone it's stuck in
-        if (stuckAtLevel)
+        // stuck at its level: somewhere other than the zone it's stuck in - and (1.8.12, S: "nudge anyone to
+        // leave the Barrens": 68 of its 97 bots were 25+, in a level-20 zone, relocating to Mangletooth and
+        // Gazlowe) an outgrown bot leaves the zone it outgrew, not just its town
+        if (stuckAtLevel || outgrown)
         {
             uint32 zoneId = 0, areaId = 0;
             sTerrainMgr.GetZoneAndAreaId(zoneId, areaId, h.map, h.x, h.y, h.z);
