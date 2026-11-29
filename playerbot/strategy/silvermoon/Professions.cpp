@@ -406,6 +406,65 @@ uint32 ai::SilvermoonCatchUpSkill(uint32 guid)
     return CatchUpSkillLocked(guid);
 }
 
+// 1.8.13 (S: "when on gather pathing in any zone, chars should skip dense caves that would require them to
+// kill multiple mobs to access nodes"): hostile, non-grey mobs spawned within 25 yards of a node (and 12
+// up or down - a cave's floors), elites counting double. 3 or more and the node is left off the route.
+namespace
+{
+    struct MobSpawn { float x, y, z; uint8 minLevel, maxLevel, rank; uint32 faction; };
+    std::map<std::pair<int32, int32>, std::vector<MobSpawn>> const& MobGrid(uint32 map)
+    {
+        static std::mutex lock;
+        static std::map<uint32, std::map<std::pair<int32, int32>, std::vector<MobSpawn>>> cache;
+        std::lock_guard<std::mutex> guard(lock);
+        auto it = cache.find(map);
+        if (it != cache.end())
+            return it->second;
+        auto& grid = cache[map];
+        if (auto r = WorldDatabase.PQuery("SELECT c.position_x, c.position_y, c.position_z, t.MinLevel, t.MaxLevel, t.Rank, t.Faction "
+            "FROM creature c JOIN creature_template t ON t.entry = c.id WHERE c.map = %u AND t.NpcFlags = 0", map))
+        {
+            do
+            {
+                Field* f = r->Fetch();
+                MobSpawn m{ f[0].GetFloat(), f[1].GetFloat(), f[2].GetFloat(), uint8(f[3].GetUInt32()), uint8(f[4].GetUInt32()),
+                    uint8(f[5].GetUInt32()), f[6].GetUInt32() };
+                grid[{ int32(std::floor(m.x / 50.0f)), int32(std::floor(m.y / 50.0f)) }].push_back(m);
+            } while (r->NextRow());
+        }
+        return grid;
+    }
+
+    uint32 GuardedBy(Player* bot, float x, float y, float z)
+    {
+        FactionTemplateEntry const* mine = bot->GetFactionTemplateEntry();
+        if (!mine)
+            return 0;
+        auto const& grid = MobGrid(bot->GetMapId());
+        int32 gx = int32(std::floor(x / 50.0f)), gy = int32(std::floor(y / 50.0f));
+        uint32 weight = 0;
+        uint32 grey = bot->GetLevel() > 6 ? bot->GetLevel() - 6 : 0;
+        for (int32 ix = gx - 1; ix <= gx + 1; ++ix)
+            for (int32 iy = gy - 1; iy <= gy + 1; ++iy)
+            {
+                auto cell = grid.find({ ix, iy });
+                if (cell == grid.end())
+                    continue;
+                for (MobSpawn const& m : cell->second)
+                {
+                    float dx = m.x - x, dy = m.y - y;
+                    if (dx * dx + dy * dy > 25.0f * 25.0f || std::fabs(m.z - z) > 12.0f || m.maxLevel <= grey)
+                        continue;
+                    FactionTemplateEntry const* ft = sFactionTemplateStore.LookupEntry(m.faction);
+                    if (!ft || !ft->IsHostileTo(*mine))
+                        continue;
+                    weight += m.rank ? 2 : 1;
+                }
+            }
+        return weight;
+    }
+}
+
 bool ai::SilvermoonGatherRouteNext(Player* bot, WorldPosition& next, uint32& index, uint32& total)
 {
     uint32 skill = 0;
@@ -506,6 +565,8 @@ bool ai::SilvermoonGatherRouteNext(Player* bot, WorldPosition& next, uint32& ind
                 continue;
             if (!remote && sTerrainMgr.GetZoneId(s.map, s.x, s.y, s.z) != zone)
                 continue;
+            if (GuardedBy(bot, s.x, s.y, s.z) >= 3)
+                continue;                                  // a mob den or cave (1.8.13)
             WorldPosition p(s.map, s.x, s.y, s.z);
             bool dup = false;
             for (WorldPosition const& q : pool)
