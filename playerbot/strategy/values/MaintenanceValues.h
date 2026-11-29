@@ -136,7 +136,10 @@ namespace ai
     public:
         CanAHBuyValue(PlayerbotAI* ai) : BoolCalculatedValue(ai, "can ah buy", 2) {}
         // (Silvermoon: never for your own characters - they post at the AH but don't spend your money there)
-        virtual bool Calculate() override { return !SilvermoonIsOwn(bot) && ai->HasStrategy("rpg vendor", BotState::BOT_STATE_NON_COMBAT) && !AI_VALUE(bool, "should repair") && !AI_VALUE(bool, "should sell") && !AI_VALUE(bool, "can get mail") && AI_VALUE2(uint32, "free money for", (uint32)NeedMoneyFor::ah) > 0; };
+        // (1.8.13, S: "why bots not buying upgrades from the AH lately" - 374 green+ listed in a day, 2 sold: any
+        // letter with an item or money in the mailbox blocked buying, and expired auctions and sale money now
+        // sit in hundreds of mailboxes. Waiting mail no longer stops a bot buying.)
+        virtual bool Calculate() override { return !SilvermoonIsOwn(bot) && ai->HasStrategy("rpg vendor", BotState::BOT_STATE_NON_COMBAT) && !AI_VALUE(bool, "should repair") && !AI_VALUE(bool, "should sell") && AI_VALUE2(uint32, "free money for", (uint32)NeedMoneyFor::ah) > 0; };
     };
 
 
