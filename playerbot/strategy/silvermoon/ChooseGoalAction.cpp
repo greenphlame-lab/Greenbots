@@ -1636,6 +1636,23 @@ bool ChooseGoalAction::Execute(Event& event)
         else
             lastGoalAt.erase(bot->GetGUIDLow());
     }
+    // 1.8.17 (S: "still seems like she's struggling to path to Stormwind" - Mommy to Wilder Thistlenettle in the
+    // Dwarven District: the travel map planned 8,951 yards from Northshire, cut it, and she hearthed and came back
+    // every hour): a queued quest's giver or ender on the same continent within 2,500 yards is walked to
+    // straight, with the game's own pathing, not the travel map's route
+    if (SilvermoonIsOwn(bot) && SilvermoonQueueFetchQuest(bot) && best.position &&
+        (best.kind == GoalKind::QuestGiver || best.kind == GoalKind::QuestTurnIn) &&
+        best.position->getMapId() == bot->GetMapId() && best.position->fDist(WorldPosition(bot)) < 2500.0f)
+    {
+        SilvermoonDirectWalk(bot, best.position->getMapId(), best.position->getX(), best.position->getY(), best.position->getZ());
+        travelTarget->SetStatus(TravelStatus::TRAVEL_STATUS_NONE);
+        SET_AI_VALUE2(int, "manual int", "silvermoon goal retry at", int(time(nullptr) + 20));
+        SilvermoonScoredGoal logged = best;
+        logged.score.reason = "queue: walking straight there";
+        SilvermoonLogDecision(bot, logged, goals.size() > 1 ? &goals[1] : nullptr, goals.size() > 2 ? &goals[2] : nullptr);
+        SET_AI_VALUE2(int, "manual int", "silvermoon goal kind", int(best.kind) + 1);
+        return true;
+    }
     TravelTarget newTarget = TravelTarget(ai);
     newTarget.SetRelevance(AI_VALUE2(int, "manual int", "future travel relevance"));
     // gather order: the bot walks to the spot itself (a plain point), not to the herb type's travel

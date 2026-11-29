@@ -4407,6 +4407,7 @@ static void SilvermoonOwnQuickTick(Player* player)
         at = time(nullptr);
     }
     ai::SilvermoonTrail(player);
+    ai::SilvermoonDirectWalkTick(player);   // 1.8.17
     SilvermoonQueueHandIn(player);
     SilvermoonMailInPassing(player);
     if (!sRandomPlayerbotMgr.SilvermoonDungeonOf(player->GetGUIDLow()))

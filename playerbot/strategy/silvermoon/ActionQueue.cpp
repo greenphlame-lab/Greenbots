@@ -889,6 +889,49 @@ void ai::SilvermoonQueueAutoToggled(uint32 guid)
     sLog.outBasic("Silvermoon: character %u switched Auto, its dungeon push is cancelled (%u steps off the queue)", guid, uint32(before - q.steps.size()));
 }
 
+// 1.8.17: a straight walk to a queued quest's NPC (see ChooseGoalAction) - driven every few seconds by the
+// quick tick with the game's pathing, until there (5 yards), in combat for a while, or 10 minutes pass
+namespace
+{
+    struct DirectWalk { uint32 map; float x, y, z; time_t until; };
+    std::mutex walkLock;
+    std::unordered_map<uint32, DirectWalk> walks;
+}
+
+void ai::SilvermoonDirectWalk(Player* bot, uint32 map, float x, float y, float z)
+{
+    std::lock_guard<std::mutex> guard(walkLock);
+    walks[bot->GetGUIDLow()] = { map, x, y, z, time(nullptr) + 10 * MINUTE };
+}
+
+void ai::SilvermoonDirectWalkTick(Player* bot)
+{
+    DirectWalk w;
+    {
+        std::lock_guard<std::mutex> guard(walkLock);
+        auto it = walks.find(bot->GetGUIDLow());
+        if (it == walks.end())
+            return;
+        if (time(nullptr) > it->second.until || it->second.map != bot->GetMapId() || !bot->IsAlive())
+        {
+            walks.erase(it);
+            return;
+        }
+        w = it->second;
+    }
+    if (bot->IsInCombat() || bot->IsTaxiFlying())
+        return;
+    if (bot->GetDistance(w.x, w.y, w.z) < 5.0f)
+    {
+        std::lock_guard<std::mutex> guard(walkLock);
+        walks.erase(bot->GetGUIDLow());
+        return;
+    }
+    if (PlayerbotAI* ai = bot->GetPlayerbotAI())
+        ai->GetAiObjectContext()->GetValue<int>("manual int", "silvermoon goal retry at")->Set(int(time(nullptr) + 20));
+    bot->GetMotionMaster()->MovePoint(0, w.x, w.y, w.z, FORCED_MOVEMENT_RUN);
+}
+
 bool ai::SilvermoonQueueDefer(Player* bot)
 {
     std::lock_guard<std::mutex> guard(queueLock);

@@ -52,4 +52,7 @@ namespace ai
     bool SilvermoonQueueDefer(Player* bot);
     // 1.8.13: switching Auto cancels a dungeon Push (its steps come off, queue only goes off)
     void SilvermoonQueueAutoToggled(uint32_t guid);
+    // 1.8.17: walk straight to a point with the game's pathing (a queued quest's NPC the travel map routes badly)
+    void SilvermoonDirectWalk(Player* bot, uint32_t map, float x, float y, float z);
+    void SilvermoonDirectWalkTick(Player* bot);
 }
