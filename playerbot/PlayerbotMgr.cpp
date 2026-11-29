@@ -839,7 +839,7 @@ std::list<std::string> PlayerbotHolder::HandlePlayerbotCommand(const std::string
                 if (target->IsActive())
                     target->SetStatus(TravelStatus::TRAVEL_STATUS_EXPIRED);   // re-choose with the new order
         // a Go to order (S, 1.6.21): no waiting on a "try again in 30 seconds"; stop walking the old way
-        if (ok && command == "go" && master->GetPlayerbotAI())
+        if (ok && (command == "go" || command == "prof") && master->GetPlayerbotAI())   // 1.8.14: a Gather order re-plans at once too
         {
             master->GetPlayerbotAI()->GetAiObjectContext()->GetValue<int>("manual int", "silvermoon goal retry at")->Set(0);
             if (!master->IsInCombat())
@@ -1556,6 +1556,18 @@ std::list<std::string> PlayerbotHolder::HandleSelf(Player* master, const std::st
     else
     {
         OnBotLogin(master);
+        // Silvermoon 1.8.14 (S: "cut down on the idling between Auto being enabled and the character reacting -
+        // it stands still, thinks, pops sprint, then finally moves"): the brain and its steps used to arrive with
+        // the 10-second panel pass; they're set up now, and the first goal search runs at once
+        if (PlayerbotAI* selfAi = master->GetPlayerbotAI())
+        {
+            SilvermoonSetAuto(master->GetGUIDLow(), true);
+            selfAi->ChangeStrategy("+travel,+rpg,+grind,+silvermoon brain,+rpg vendor,+rpg maintenance,+tfish", BotState::BOT_STATE_NON_COMBAT);
+            selfAi->ChangeStrategy("+silvermoon survive", BotState::BOT_STATE_COMBAT);
+            selfAi->GetAiObjectContext()->GetValue<int>("manual int", "silvermoon goal retry at")->Set(0);
+            if (TravelTarget* target = selfAi->GetAiObjectContext()->GetValue<TravelTarget*>("travel target")->Get())
+                target->SetStatus(TravelStatus::TRAVEL_STATUS_EXPIRED);
+        }
 
         if (!param.empty() && param == "login")
         {
