@@ -158,6 +158,18 @@ namespace ai
                 TravelTarget* trip = AI_VALUE(TravelTarget*, "travel target");
                 if (trip->IsActive() && trip->GetStatus() != TravelStatus::TRAVEL_STATUS_WORK)
                     return false;
+                // 1.8.11 (S: "stealthing even when next to a vendor on a trip"): at an errand - a vendor, repairer,
+                // trainer, inn, bank or auction house, or any Go to trip - there's nothing to sneak up on. Stealth
+                // is for a trip to fight (grinding, a quest's kill or loot objective)
+                if (trip->IsActive() && trip->GetDestination())
+                {
+                    TravelDestinationPurpose purpose = trip->GetDestination()->GetPurpose();
+                    bool fight = purpose == TravelDestinationPurpose::Grind || dynamic_cast<QuestObjectiveTravelDestination*>(trip->GetDestination());
+                    if (!fight)
+                        return false;
+                }
+                if (bot->HasFlag(PLAYER_FLAGS, PLAYER_FLAGS_RESTING))
+                    return false;          // in a town or inn
             }
 
             Unit* target = ai->GetUnit(AI_VALUE(ObjectGuid, "enemy player target"));
