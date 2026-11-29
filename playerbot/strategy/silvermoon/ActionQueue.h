@@ -25,7 +25,7 @@ class Player;
 // "SMAQF\t<kind>;R;<id>|<label>^..." (then "SMAQF\t<kind>;+;..." lines).
 namespace ai
 {
-    enum SilvermoonQueueKind : uint8_t { AQ_NONE = 0, AQ_QUEST = 1, AQ_GRIND = 2, AQ_GO = 3, AQ_TRAIN = 4, AQ_WAIT = 5 };
+    enum SilvermoonQueueKind : uint8_t { AQ_NONE = 0, AQ_QUEST = 1, AQ_GRIND = 2, AQ_GO = 3, AQ_TRAIN = 4, AQ_WAIT = 5, AQ_DUNGEON = 6 };   // 6 (1.8.16): teleport the group into a pushed dungeon
 
     bool SilvermoonQueueCommand(Player* bot, std::string const& param, std::string& reply, std::vector<std::string>& messages);
     // the panel's messages: "SMAQ	R;<only>;<step>^..." then "SMAQ	+;<step>^..." (short lines)

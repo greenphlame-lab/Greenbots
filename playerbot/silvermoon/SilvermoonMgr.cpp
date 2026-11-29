@@ -200,6 +200,18 @@ namespace ai
             out.push_back({ key, d.map, d.minLevel, d.maxLevel });
         return out;
     }
+
+    bool SilvermoonDungeonEntrance(uint32 n, uint32& map, float& x, float& y, float& z, float& o)
+    {
+        uint32 i = 0;
+        for (auto const& [key, d] : g_silvermoonDungeons)
+            if (++i == n)
+            {
+                map = d.map; x = d.x; y = d.y; z = d.z; o = d.o;
+                return true;
+            }
+        return false;
+    }
 }
 
 // Doors near a committed bot-only party are opened for them (the Deadmines' Iron Clad Door

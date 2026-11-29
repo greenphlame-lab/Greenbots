@@ -3,6 +3,7 @@
 #include "Policies.h"
 #include "Professions.h"
 #include "playerbot/PlayerbotMgr.h"
+#include "Groups/Group.h"
 #include "playerbot/TravelNode.h"
 #include "Globals/ObjectMgr.h"
 #include "Server/SQLStorages.h"
@@ -23,6 +24,7 @@
 #include <vector>
 
 using namespace ai;
+namespace ai { std::vector<std::tuple<std::string, uint32, uint32, uint32>> SilvermoonDungeonRefs(); }   // SilvermoonMgr.cpp
 
 namespace
 {
@@ -113,6 +115,7 @@ namespace
             guid, q.only ? 1u : 0u, out.str().c_str());
     }
 
+    std::string DungeonName(std::string const& key);
     std::string Label(AqStep const& s)
     {
         switch (s.kind)
@@ -141,6 +144,11 @@ namespace
                 return "Train at the class trainer";
             case AQ_WAIT:
                 return "Wait " + std::to_string(s.a) + " min";
+            case AQ_DUNGEON:
+            {
+                auto refs = SilvermoonDungeonRefs();
+                return "Teleport the group into " + (s.a && s.a <= refs.size() ? DungeonName(std::get<0>(refs[s.a - 1])) : std::string("the dungeon"));
+            }
         }
         return "?";
     }
@@ -276,6 +284,8 @@ namespace ai
 {
     // SilvermoonMgr.cpp: the dungeons bot parties run - key, map, level range
     std::vector<std::tuple<std::string, uint32, uint32, uint32>> SilvermoonDungeonRefs();
+    // the entrance inside the instance of dungeon n (1-based, the refs' order)
+    bool SilvermoonDungeonEntrance(uint32 n, uint32& map, float& x, float& y, float& z, float& o);
 }
 
 bool ai::SilvermoonQueueCommand(Player* bot, std::string const& param, std::string& reply, std::vector<std::string>& messages)
@@ -522,7 +532,7 @@ bool ai::SilvermoonQueueCommand(Player* bot, std::string const& param, std::stri
             starts.push_back({ sq->GetMinLevel(), start });
         }
         std::sort(starts.begin(), starts.end());
-        size_t room = QUEUE_MAX > q.steps.size() + 3 ? QUEUE_MAX - q.steps.size() - 3 : 0;
+        size_t room = QUEUE_MAX > q.steps.size() + 4 ? QUEUE_MAX - q.steps.size() - 4 : 0;
         if (starts.size() > room)
             starts.resize(room);
         std::string titles;
@@ -536,12 +546,13 @@ bool ai::SilvermoonQueueCommand(Player* bot, std::string const& param, std::stri
             Quest const* sq = sObjectMgr.GetQuestTemplate(start);
             titles += (titles.empty() ? "" : ", ") + std::string(sq ? sq->GetTitle() : "?");
         }
-        if (!starts.empty() && q.steps.size() + 3 <= QUEUE_MAX)      // nothing new: no second train/repair/vendor
+        if (!starts.empty() && q.steps.size() + 4 <= QUEUE_MAX)      // nothing new: no second train/repair/vendor
         {
             // c = PUSH_MARK: these came with a Push (1.8.13: switching Auto takes them off again)
             AqStep train; train.kind = AQ_TRAIN; train.c = PUSH_MARK; q.steps.push_back(train);
             AqStep repair; repair.kind = AQ_GO; repair.a = 5; repair.c = PUSH_MARK; q.steps.push_back(repair);
             AqStep vendor; vendor.kind = AQ_GO; vendor.a = 4; vendor.c = PUSH_MARK; q.steps.push_back(vendor);
+            AqStep tele; tele.kind = AQ_DUNGEON; tele.a = n; tele.c = PUSH_MARK; q.steps.push_back(tele);   // 1.8.16
         }
         std::string name = DungeonName(key);
         if (starts.empty())
@@ -757,6 +768,31 @@ int ai::SilvermoonQueueStep(Player* bot, uint8_t& kind, uint32_t& id)
                 if (now - s.started >= time_t(s.a) * MINUTE)
                     end = "done";
                 break;
+            case AQ_DUNGEON:
+            {
+                // 1.8.16 (S: "some way to tele the group to the dungeon they're doing once all quests have been
+                // acquired"): the character and everyone in its group are put at the dungeon's entrance inside
+                uint32 map = 0;
+                float x = 0, y = 0, z = 0, o = 0;
+                if (!SilvermoonDungeonEntrance(s.a, map, x, y, z, o))
+                {
+                    end = "failed (unknown dungeon)";
+                    break;
+                }
+                if (bot->IsInCombat() || bot->IsTaxiFlying() || !bot->IsAlive())
+                    break;                         // when it can
+                std::vector<Player*> party = { bot };
+                if (Group* grp = bot->GetGroup())
+                    for (GroupReference* ref = grp->GetFirstMember(); ref; ref = ref->next())
+                        if (Player* m = ref->getSource())
+                            if (m != bot && m->IsInWorld() && m->IsAlive())
+                                party.push_back(m);
+                for (Player* m : party)
+                    if (m->GetMapId() != map)
+                        m->TeleportTo(map, x, y, z, o);
+                end = "done (teleported into the dungeon)";
+                break;
+            }
             default:
                 end = "dropped";
         }
