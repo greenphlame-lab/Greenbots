@@ -1786,6 +1786,18 @@ static bool SilvermoonCraftPass(Player* bot, bool allowBuying)
         if (!skillUp && !upgrade && !forSale && !forOthers)
             continue;
 
+        // 1.8.14 (S: "are bots like Doorknob smart enough to know they need rods made by blacksmiths? I'm guessing
+        // they got to 97 through the bugged version"): yes, they were - this pass made the item straight from
+        // the reagents and never asked for the recipe's tool. A tool (a runed rod for an enchant, a blacksmith
+        // hammer, a mining pick for smelting...) must now be in the bags; without it the recipe waits (and
+        // the tool is a want for the cross-profession orders when another profession makes it)
+        bool toolMissing = false;
+        for (uint8 i = 0; i < MAX_SPELL_TOTEMS; ++i)
+            if (spell->Totem[i] && !bot->HasItemCount(spell->Totem[i], 1))
+                toolMissing = true;
+        if (toolMissing)
+            continue;
+
         std::map<uint32, uint32> missing; // reagent -> count still needed
         bool hasReagents = false;
         for (uint8 i = 0; i < MAX_SPELL_REAGENTS; ++i)
