@@ -4,6 +4,7 @@
 #include <map>
 #include <mutex>
 #include <unordered_map>
+#include <cmath>
 #include <vector>
 #include "playerbot/RandomPlayerbotMgr.h"
 #include "Tools/Formulas.h"
@@ -349,6 +350,56 @@ bool FleeOutmatchedAction::isUseful()
             return true;
     }
     return false;
+}
+
+// 1.8.13 (S: "Mommy has flee from 2 or more mobs but didn't flee" - the policy fired, 3 mobs at 96%
+// health): the stock flee only steps a few yards out of melee to kite and turns back to the fight. Your
+// characters now break off: stop attacking and run 45 yards straight away from the middle of the pack
+// (trying angles to either side when that way is blocked), again while the mobs are still on it.
+bool FleeOutmatchedAction::Execute(Event& event)
+{
+    if (!SilvermoonIsOwn(bot))
+        return FleeAction::Execute(event);
+    static std::mutex runLock;
+    static std::unordered_map<uint32, time_t> runAt;
+    {
+        std::lock_guard<std::mutex> guard(runLock);
+        time_t& at = runAt[bot->GetGUIDLow()];
+        if (bot->IsMoving() && time(nullptr) - at < 3)
+            return true;                                       // still running from the last order
+        at = time(nullptr);
+    }
+    float cx = 0.0f, cy = 0.0f;
+    uint32 n = 0;
+    for (ObjectGuid const& guid : AI_VALUE(std::list<ObjectGuid>, "attackers"))
+        if (Unit* u = ai->GetUnit(guid))
+            if (u->IsAlive())
+            {
+                cx += u->GetPositionX();
+                cy += u->GetPositionY();
+                ++n;
+            }
+    if (!n)
+        return FleeAction::Execute(event);
+    cx /= n;
+    cy /= n;
+    float away = std::atan2(bot->GetPositionY() - cy, bot->GetPositionX() - cx);
+    for (float off : { 0.0f, 0.6f, -0.6f, 1.2f, -1.2f, 1.8f, -1.8f })
+    {
+        float x = bot->GetPositionX() + std::cos(away + off) * 45.0f;
+        float y = bot->GetPositionY() + std::sin(away + off) * 45.0f;
+        float z = bot->GetMap()->GetHeight(x, y, bot->GetPositionZ() + 10.0f);
+        if (z < bot->GetPositionZ() - 30.0f || z > bot->GetPositionZ() + 30.0f)
+            continue;                                          // a cliff or a wall that way
+        bot->AttackStop();
+        SET_AI_VALUE(ObjectGuid, "current target", ObjectGuid());
+        if (MoveTo(bot->GetMapId(), x, y, z, false, false, false, true))
+        {
+            sLog.outBasic("Silvermoon: %s breaks off and runs from %u mobs (%.0f%% health)", bot->GetName(), n, bot->GetHealthPercent());
+            return true;
+        }
+    }
+    return FleeAction::Execute(event);
 }
 
 // guards and the other faction's NPCs (S, 1.6.20): 458 bot deaths in a day were to guards

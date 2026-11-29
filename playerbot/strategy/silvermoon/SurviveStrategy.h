@@ -87,5 +87,6 @@ namespace ai
     public:
         FleeOutmatchedAction(PlayerbotAI* ai) : FleeAction(ai, 40.0f) { name = "silvermoon flee outmatched"; }
         virtual bool isUseful() override;
+        virtual bool Execute(Event& event) override;
     };
 }
