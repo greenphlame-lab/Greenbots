@@ -77,6 +77,14 @@ namespace
         return bot->GetPlayerbotAI()->GetSecurity()->CheckLevelFor(PlayerbotSecurityLevel::PLAYERBOT_SECURITY_INVITE, true, master);
     }
 
+    // 1.8.13 (S: the list should say the role - tank, dps, healer)
+    std::string Role(Player* bot)
+    {
+        if (!bot)
+            return "";
+        return PlayerbotAI::IsTank(bot, false) ? "Tank" : PlayerbotAI::IsHeal(bot, false) ? "Healer" : "DPS";
+    }
+
     void SendLeave(Player* bot)
     {
         if (!bot)
@@ -132,7 +140,7 @@ bool ai::SilvermoonMercCommand(Player* master, std::string const& param, std::st
                 if (ch == '|' || ch == '^' || ch == ';' || ch == '\t')
                     ch = ' ';
             std::string part = std::to_string(bot->GetGUIDLow()) + "|" + bot->GetName() + "|" + std::to_string(uint32(bot->getClass())) + "|" +
-                std::to_string(bot->GetLevel()) + "|" + std::to_string(SilvermoonMercRate(bot->GetLevel())) + "|" + where.substr(0, 40);
+                std::to_string(bot->GetLevel()) + "|" + Role(bot) + "|" + std::to_string(SilvermoonMercRate(bot->GetLevel())) + "|" + where.substr(0, 40);
             if (!first && msg.size() + part.size() > 200)
             {
                 messages.push_back(msg);
@@ -211,7 +219,7 @@ bool ai::SilvermoonMercCommand(Player* master, std::string const& param, std::st
             continue;
         Player* bot = Online(g);
         std::string part = std::to_string(g) + "|" + c.name + "|" + std::to_string(bot ? uint32(bot->getClass()) : 0u) + "|" +
-            std::to_string(bot ? bot->GetLevel() : 0u) + "|" + std::to_string(c.rate) + "|" +
+            std::to_string(bot ? bot->GetLevel() : 0u) + "|" + Role(bot) + "|" + std::to_string(c.rate) + "|" +
             std::to_string(c.paidUntil > now ? uint32((c.paidUntil - now) / MINUTE) : 0u) + (c.joined ? "" : " (invited)");
         if (!first && msg.size() + part.size() > 200)
         {

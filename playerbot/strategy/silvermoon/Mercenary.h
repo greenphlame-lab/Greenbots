@@ -14,8 +14,8 @@ class Player;
 // you log out, the bot leaves; kicking it ends the contract (the hour already paid isn't returned).
 //
 // Chat command (the Hire window whispers it): ".bot pol merc list | hire <guid> | fire <guid> | show".
-// The window gets "SMMERC\tL;<guid>|<name>|<class>|<level>|<rate>|<where>^..." (candidates, then
-// "SMMERC\tL+;..." lines) and "SMMERC\tC;<guid>|<name>|<class>|<level>|<rate>|<minutes left>^..."
+// The window gets "SMMERC\tL;<guid>|<name>|<class>|<level>|<role>|<rate>|<where>^..." (candidates, then
+// "SMMERC\tL+;..." lines) and "SMMERC\tC;<guid>|<name>|<class>|<level>|<role>|<rate>|<minutes left>^..."
 // (your hired bots).
 namespace ai
 {
