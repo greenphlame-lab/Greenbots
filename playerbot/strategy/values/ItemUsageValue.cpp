@@ -978,6 +978,13 @@ ItemUsage ItemUsageValue::QueryItemUsageForEquip(ItemQualifier& itemQualifier, P
     }
 
 
+    // Silvermoon 1.8.18 (S: "why is Rohannon still prioritising Red Rose, an item with no stats"): an off-hand
+    // or other armor piece with no stats and no armor (Red Rose, shirts, flowers...) isn't gear - never an equip,
+    // a need roll or an AH purchase
+    if (!statWeight && itemProto->Class == ITEM_CLASS_ARMOR && !itemProto->Armor && itemProto->InventoryType != INVTYPE_BAG &&
+        itemProto->InventoryType != INVTYPE_QUIVER && itemProto->InventoryType != INVTYPE_AMMO)
+        return ItemUsage::ITEM_USAGE_NONE;
+
     //No item equiped
     if (!oldItem)
     {
