@@ -27,6 +27,7 @@
 #include "Database/DatabaseEnv.h"
 #include <unordered_map>
 #include "ActionQueue.h"
+#include "QuestItems.h"
 
 using namespace ai;
 using namespace silvermoon;
@@ -1431,6 +1432,38 @@ bool ChooseGoalAction::Execute(Event& event)
                 // quarry"): a quest item only one or two wandering mobs drop - the travel map has no place for them.
                 // Walk to the mob itself when its grid is loaded, else along its patrol route (its waypoints, a new
                 // one every 2 minutes) until it shows up; the fighting is the usual.
+                // 1.8.14 (S: "bots not using quest items on objects"): the quest's item is used somewhere (the
+                // Sacred Flame for its Etched Phial) - walk there; the item is used on arrival (QuestItems.cpp)
+                if (qs == QUEST_STATUS_INCOMPLETE)
+                {
+                    WorldPosition useAt;
+                    std::string useWhat;
+                    if (SilvermoonQuestItemSpot(bot, qId, useAt, useWhat) && useAt.fDist(WorldPosition(bot)) > 20.0f)
+                    {
+                        float dist = useAt.fDist(WorldPosition(bot));
+                        directWhy = "use the quest item at " + useWhat + " (" + std::to_string(uint32(dist)) + " yards)";
+                        travelTarget->SetStatus(TravelStatus::TRAVEL_STATUS_NONE);
+                        TemporaryTravelDestination* spot = new TemporaryTravelDestination(useAt);
+                        TravelTarget newTarget = TravelTarget(ai);
+                        newTarget.SetRelevance(AI_VALUE2(int, "manual int", "future travel relevance"));
+                        newTarget.SetTarget(spot, spot->GetPosition());
+                        Player* requester = event.getOwner() ? event.getOwner() : (GetMaster() ? GetMaster() : bot);
+                        travelTarget->SetConditions({});
+                        SET_AI_VALUE2(std::string, "manual string", "future travel condition", "");
+                        setNewTarget(requester, &newTarget, travelTarget);
+                        travelTarget->SetExpireIn(uint32(std::max(10.0f * MINUTE, dist / 5.0f + 5.0f * MINUTE) * IN_MILLISECONDS));
+                        travelTarget->SetForced(true);
+                        SilvermoonScoredGoal g;
+                        g.destination = spot;
+                        g.position = spot->GetPosition();
+                        g.kind = GoalKind::QuestObjective;
+                        g.score.score = 1.0f;
+                        g.score.reason = "queue: " + directWhy;
+                        SilvermoonLogDecision(bot, g, nullptr, nullptr);
+                        SET_AI_VALUE2(int, "manual int", "silvermoon goal kind", int(g.kind) + 1);
+                        return true;
+                    }
+                }
                 if (qs == QUEST_STATUS_INCOMPLETE)
                 {
                     struct Rare { uint32 entry, dbguid, map; std::vector<std::array<float, 3>> route; std::string name; };

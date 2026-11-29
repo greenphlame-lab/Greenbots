@@ -103,6 +103,7 @@ using namespace MaNGOS;
 #include "playerbot/strategy/silvermoon/Professions.h"
 #include "playerbot/strategy/silvermoon/ActionQueue.h"
 #include "playerbot/strategy/silvermoon/Mercenary.h"
+#include "playerbot/strategy/silvermoon/QuestItems.h"
 bool SilvermoonSoldByVendor(uint32 itemId); // ItemUsageValue.cpp (1.8.11: craft pass buys vendor materials)
 #include <tuple>
 #include <cmath>
@@ -4067,6 +4068,8 @@ void RandomPlayerbotMgr::SilvermoonFastProcessBot(Player* player, PlayerbotAI* a
     SilvermoonRoguePoisons(player);     // 1.8.1: rogues learn, make and carry poisons
     SilvermoonBagVendorTrip(player);    // 1.8.3: your always-online alts' "vendor when N slots free"
     SilvermoonQueueHandIn(player);      // 1.8.8: queued quest done and its ender in reach - hand it in
+    if (!GetEventValue(bot, "silvermoon_dungeon"))
+        ai::SilvermoonUseQuestItems(player);   // 1.8.14: quest items used on their objects and creatures
     SilvermoonTraderTick(player);       // 1.8.11: the two AH traders flip bargains; gold logged hourly
     if (!GetEventValue(bot, "silvermoon_dungeon"))
         SilvermoonAlchemyShoppingTrip(player);   // 1.8.11: alchemists well behind shop for herbs
