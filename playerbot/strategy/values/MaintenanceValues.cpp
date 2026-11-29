@@ -88,9 +88,16 @@ bool ShouldGetMailValue::Calculate() {
 
         int32 waitingInBoxTime = cur_time - (*itr)->deliver_time;
 
+        // Silvermoon 1.8.11 (S: "bots' auctions that don't sell - they should be scooping from the mailbox and
+        // reposting"; 100 expired-auction items sat in 42 bots' mail): auction returns are fetched after
+        // 10 minutes, so they go back on sale - and one fresh letter no longer holds up every older one
+        // (this returned false for the whole mailbox while any letter was under an hour old)
+        if ((*itr)->has_items && (*itr)->stationery == MAIL_STATIONERY_AUCTION && waitingInBoxTime > 10 * MINUTE)
+            return true;
+
         if (!hasGuildShareList && waitingInBoxTime < HOUR) //Let mail sit in the inbox for atleast 1 hour
         {
-            return false;
+            continue;
         }
 
         if ((*itr)->has_items && waitingInBoxTime > HOUR * 4) //Items are allowed to sit in the mail for max 4 hours.
