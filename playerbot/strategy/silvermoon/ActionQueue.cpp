@@ -481,9 +481,14 @@ bool ai::SilvermoonQueueCommand(Player* bot, std::string const& param, std::stri
             return false;
         auto const& [key, map, minL, maxL] = refs[n - 1];
         std::set<uint32> queued;
+        uint32 alreadyQueued = 0;          // (S: a second Push said "no quests" for quests already on the queue)
         for (AqStep const& st : q.steps)
             if (st.kind == AQ_QUEST)
+            {
                 queued.insert(st.a);
+                if ((st.b >> 8) == map)
+                    ++alreadyQueued;
+            }
         std::set<uint32> const& onContinents = QuestsOnMap(0);
         std::set<uint32> const& onKalimdor = QuestsOnMap(1);
         std::vector<std::pair<uint32, uint32>> starts;       // (level, quest)
@@ -528,16 +533,19 @@ bool ai::SilvermoonQueueCommand(Player* bot, std::string const& param, std::stri
             Quest const* sq = sObjectMgr.GetQuestTemplate(start);
             titles += (titles.empty() ? "" : ", ") + std::string(sq ? sq->GetTitle() : "?");
         }
-        if (q.steps.size() + 3 <= QUEUE_MAX)
+        if (!starts.empty() && q.steps.size() + 3 <= QUEUE_MAX)      // nothing new: no second train/repair/vendor
         {
             AqStep train; train.kind = AQ_TRAIN; q.steps.push_back(train);
             AqStep repair; repair.kind = AQ_GO; repair.a = 5; q.steps.push_back(repair);
             AqStep vendor; vendor.kind = AQ_GO; vendor.a = 4; q.steps.push_back(vendor);
         }
         std::string name = DungeonName(key);
-        reply = starts.empty() ? "No quests for " + name + " to pick up right now" : "Pushed " + name + ": " + std::to_string(starts.size()) +
-            " quest chain" + (starts.size() == 1 ? "" : "s") + " up to the dungeon (" + titles + ")";
-        reply += ", then train, repair and a vendor stop.";
+        if (starts.empty())
+            reply = alreadyQueued ? name + ": its " + std::to_string(alreadyQueued) + " quest chain" + (alreadyQueued == 1 ? " is" : "s are") +
+                " already on your action queue." : "No quests for " + name + " you can pick up right now.";
+        else
+            reply = "Pushed " + name + ": " + std::to_string(starts.size()) + " quest chain" + (starts.size() == 1 ? "" : "s") +
+                " up to the dungeon (" + titles + "), then train, repair and a vendor stop.";
         if (!later.empty())
         {
             reply += " Not yet:";
