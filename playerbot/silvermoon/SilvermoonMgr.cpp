@@ -4382,7 +4382,7 @@ static void SilvermoonOwnQuickTick(Player* player)
     // loot opens on your client, and the bot's own pick-up step then had no right to it ("trying to open a loot
     // without credential"). While a node's (or chest's) loot is open, your character takes it here - as it
     // already did for its own kills since 1.8.4.
-    if (player->GetPlayerbotAI()->IsRealPlayer() && player->GetLootGuid().IsGameObject())
+    if (false && player->GetPlayerbotAI()->IsRealPlayer() && player->GetLootGuid().IsGameObject())   // 1.8.19: off - see PlayerbotAI.cpp
         if (Loot* loot = sLootMgr.GetLoot(player))
         {
             WorldPacket money(CMSG_LOOT_MONEY, 0);
@@ -5405,20 +5405,28 @@ bool RandomPlayerbotMgr::SilvermoonConsoleCommand(ChatHandler* handler, char con
         sRandomPlayerbotMgr.ForEachPlayerbot([&](Player* p)
         {
             if (p && p->IsInWorld() && p->IsAlive() && !p->InBattleGround() && p->GetMap() && p->GetMap()->IsContinent() &&
-                IsAlliance(p->getRace()) == alliance && p->GetLevel() >= d.minLevel + 2 && p->GetLevel() <= d.maxLevel && // Silvermoon: +2, the 13-14s kept dying to the Searing Blade
+                IsAlliance(p->getRace()) == alliance && p->GetLevel() >= d.minLevel + 2 && p->GetLevel() <= d.maxLevel - 1 && // Silvermoon: +2, the 13-14s kept dying to the Searing Blade; 1.8.19: and 1 under the top (S: an upper cap)
                 p->GetPlayerbotAI() && !p->GetPlayerbotAI()->HasRealPlayerMaster() &&
                 !sRandomPlayerbotMgr.SilvermoonDungeonOf(p->GetGUIDLow())) // already on a dungeon run: leave that party alone
                 pool.push_back(p);
         });
-        std::sort(pool.begin(), pool.end(), [](Player* a, Player* b) { return a->GetLevel() > b->GetLevel(); });
+        // 1.8.19 (S: "an upper level cap on rndbot dungeon - prioritise more level-appropriate people"): the
+        // party was the highest-level bots in range (Deadmines 17-26: all 25-26s, out-levelling the quests and
+        // loot). Bots nearest the dungeon's sweet spot - a level above the middle of its range - come first.
+        int32 ideal = int32(d.minLevel + d.maxLevel) / 2 + 1;
+        std::sort(pool.begin(), pool.end(), [ideal](Player* a, Player* b)
+        {
+            int32 da = std::abs(int32(a->GetLevel()) - ideal), db = std::abs(int32(b->GetLevel()) - ideal);
+            return da != db ? da < db : a->GetLevel() > b->GetLevel();
+        });
         std::vector<Player*> party;
         auto take = [&](std::function<bool(Player*)> want)
         {
             for (auto it = pool.begin(); it != pool.end(); ++it)
                 if (want(*it)) { party.push_back(*it); pool.erase(it); return; }
         };
-        // The tank comes first: the highest-level warrior or paladin available (the pool is
-        // sorted by level), and it leads and pulls. The rest are then picked at or below the
+        // The tank comes first: the warrior or paladin nearest the dungeon's level (the pool is
+        // sorted that way since 1.8.19), and it leads and pulls. The rest are then picked at or below the
         // tank's level where possible, so the tank is the highest level in the party; only when
         // there are not enough such bots do higher-level ones fill the remaining places.
         take([](Player* p) { return p->getClass() == CLASS_WARRIOR || p->getClass() == CLASS_PALADIN; });                           // tank
