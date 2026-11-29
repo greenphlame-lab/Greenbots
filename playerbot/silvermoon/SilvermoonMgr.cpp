@@ -456,6 +456,11 @@ static void SilvermoonWeaponUpgrade(Player* bot)
     Item* main = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_MAINHAND);
     if (main && main->GetProto()->InventoryType == INVTYPE_2HWEAPON)
         return;                                      // two-handers are left to loot and quests
+    // 1.8.15 (S: "bots buying white swords when their green weapons have stats"): a green-or-better weapon that
+    // isn't broken stays - a plain vendor weapon only replaces plain or broken ones
+    if (main && main->GetProto()->Quality >= ITEM_QUALITY_UNCOMMON &&
+        !(main->GetUInt32Value(ITEM_FIELD_MAXDURABILITY) && !main->GetUInt32Value(ITEM_FIELD_DURABILITY)))
+        return;
     float current = main ? SilvermoonWeaponDps(main->GetProto()) : 0.0f;
     uint32 level = bot->GetLevel();
     for (auto const& w : silvermoonVendorWeapons)

@@ -959,7 +959,16 @@ ItemUsage ItemUsageValue::QueryItemUsageForEquip(ItemQualifier& itemQualifier, P
         bool sameType = op && op->Class == ITEM_CLASS_WEAPON && op->SubClass == itemProto->SubClass;
         auto dpsOf = [](ItemPrototype const* p) { return p && p->Delay ? (p->Damage[0].DamageMin + p->Damage[0].DamageMax) / 2.0f / (p->Delay / 1000.0f) : 0.0f; };
         bool oldBroken = oldItem && oldItem->GetUInt32Value(ITEM_FIELD_MAXDURABILITY) && !oldItem->GetUInt32Value(ITEM_FIELD_DURABILITY);
-        bool clearlyBetter = op && op->Class == ITEM_CLASS_WEAPON && (dpsOf(itemProto) >= dpsOf(op) * 1.25f || (oldBroken && dpsOf(itemProto) >= dpsOf(op)));
+        // 1.8.15 (S: "bots still buying white swords when their green weapons have stats, like Demonade" - a level 33
+        // warlock swapped her green caster weapon for a white Gladius): damage per second only counts for the
+        // classes that hit with their weapon, and never trades a better-quality weapon (stats) for a plainer one
+        bool hitsWithWeapon = bot->getClass() == CLASS_WARRIOR || bot->getClass() == CLASS_ROGUE || bot->getClass() == CLASS_PALADIN ||
+            bot->getClass() == CLASS_HUNTER || bot->getClass() == CLASS_SHAMAN || bot->getClass() == CLASS_DRUID;
+        bool notPlainer = op && itemProto->Quality >= op->Quality;
+        bool clearlyBetter = op && op->Class == ITEM_CLASS_WEAPON && hitsWithWeapon && notPlainer &&
+            (dpsOf(itemProto) >= dpsOf(op) * 1.25f || (oldBroken && dpsOf(itemProto) >= dpsOf(op)));
+        if (!hitsWithWeapon)
+            sameType = sameType && notPlainer;
         if (oldItem && !sameType && !clearlyBetter)
             return ItemUsage::ITEM_USAGE_NONE;
         if (oldItem && (sameType || clearlyBetter) && dpsOf(itemProto) > dpsOf(op))
