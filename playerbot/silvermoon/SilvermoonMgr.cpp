@@ -1243,6 +1243,66 @@ bool SilvermoonTraderHolds(uint32 guid, uint32 itemId)
     return it != g_traderBought.end() && it->second.count(itemId) > 0;
 }
 
+// Master crafters (1.8.14, S: "flag each of the furthest along crafters in each crafting (non gathering)
+// profession on each faction - consistently logged in, their primary goal always levelling the profession").
+// Every hour: the random bot with the highest skill in Blacksmithing, Leatherworking, Alchemy, Tailoring,
+// Engineering, Enchanting, Cooking and First Aid, per faction. They're kept in the world (never rotated out)
+// and carry a standing "Level it" order for that profession: each pass crafts what still gives skill, buys
+// vendor materials and walks to a vendor for what's missing; the town craft pass buys the rest on the AH.
+static std::mutex g_masterLock;
+static std::map<uint32, uint32> g_masterCrafters;     // guid -> skill
+static time_t g_masterAt = 0;
+
+static bool SilvermoonIsMasterCrafter(uint32 guid, uint32* skill = nullptr)
+{
+    std::lock_guard<std::mutex> guard(g_masterLock);
+    auto it = g_masterCrafters.find(guid);
+    if (it == g_masterCrafters.end())
+        return false;
+    if (skill)
+        *skill = it->second;
+    return true;
+}
+
+static bool SilvermoonRefreshMasterCrafters()
+{
+    {
+        std::lock_guard<std::mutex> guard(g_masterLock);
+        if (time(nullptr) < g_masterAt)
+            return false;
+        g_masterAt = time(nullptr) + HOUR;
+    }
+    static const uint32 crafts[] = { 164, 165, 171, 197, 202, 333, 185, 129 };
+    std::map<uint32, uint32> picked;
+    std::string names;
+    for (uint32 skill : crafts)
+        for (int side = 0; side < 2; ++side)
+        {
+            auto r = CharacterDatabase.PQuery("SELECT c.guid, c.name, c.account, s.value FROM character_skills s JOIN characters c ON c.guid = s.guid "
+                "WHERE s.skill = %u AND c.race IN (%s) ORDER BY s.value DESC, c.level DESC LIMIT 40", skill, side ? "2,5,6,8" : "1,3,4,7");
+            if (!r)
+                continue;
+            do
+            {
+                Field* f = r->Fetch();
+                uint32 guid = f[0].GetUInt32();
+                if (!sPlayerbotAIConfig.IsInRandomAccountList(f[2].GetUInt32()) || picked.count(guid))
+                    continue;                       // random bots only, one profession each
+                picked[guid] = skill;
+                names += std::string(names.empty() ? "" : ", ") + f[1].GetCppString() + " (" + std::to_string(skill) + " at " + std::to_string(f[3].GetUInt32()) + ")";
+                break;
+            } while (r->NextRow());
+        }
+    {
+        std::lock_guard<std::mutex> guard(g_masterLock);
+        g_masterCrafters = picked;
+    }
+    for (auto const& [guid, skill] : picked)
+        ai::SilvermoonSetLevelOrder(guid, skill);
+    sLog.outBasic("Silvermoon: master crafters: %s", names.c_str());
+    return true;
+}
+
 static void SilvermoonTraderTick(Player* bot)
 {
     uint32 guid = bot->GetGUIDLow();
@@ -2236,6 +2296,25 @@ void RandomPlayerbotMgr::SilvermoonUpdate(uint32 elapsed)
                     sPlayerbotAIConfig.freeAltBots.push_back(std::make_pair(account, g));
                 sRandomPlayerbotMgr.AddPlayerBot(g, account);
                 sLog.outBasic("Silvermoon: character %u is on Auto or always online and nobody is playing it, logging it in as a bot", g);
+            }
+            // 1.8.14 master crafters: picked hourly, kept in the world (their "add" stay renewed, never logged out)
+            {
+                bool fresh = SilvermoonRefreshMasterCrafters();
+                std::map<uint32, uint32> masters;
+                {
+                    std::lock_guard<std::mutex> guard(g_masterLock);
+                    masters = g_masterCrafters;
+                }
+                for (auto const& entry : masters)
+                {
+                    uint32 g = entry.first;
+                    if (fresh || !GetEventValue(g, "add"))
+                        SetEventValue(g, "add", 1, 2 * HOUR);
+                    if (GetEventValue(g, "logout"))
+                        SetEventValue(g, "logout", 0, 0);
+                    if (std::find(currentBots.begin(), currentBots.end(), g) == currentBots.end())
+                        currentBots.push_back(g);
+                }
             }
             // 1.8.12 mercenaries: joins, hourly pay, leaving
             ai::SilvermoonMercTick();
@@ -4071,6 +4150,24 @@ void RandomPlayerbotMgr::SilvermoonFastProcessBot(Player* player, PlayerbotAI* a
     if (!GetEventValue(bot, "silvermoon_dungeon"))
         ai::SilvermoonUseQuestItems(player);   // 1.8.14: quest items used on their objects and creatures
     SilvermoonTraderTick(player);       // 1.8.11: the two AH traders flip bargains; gold logged hourly
+    // 1.8.14: master crafters level their profession first - a "Level it" pass every 15 seconds
+    if (SilvermoonIsMasterCrafter(player->GetGUIDLow()) && !GetEventValue(bot, "silvermoon_dungeon"))
+    {
+        static std::mutex passLock;
+        static std::unordered_map<uint32, time_t> passAt;
+        bool due = false;
+        {
+            std::lock_guard<std::mutex> guard(passLock);
+            time_t& at = passAt[bot];
+            if (time(nullptr) >= at)
+            {
+                at = time(nullptr) + 15;
+                due = true;
+            }
+        }
+        if (due)
+            ai::SilvermoonLevelPass(player);
+    }
     if (!GetEventValue(bot, "silvermoon_dungeon"))
         SilvermoonAlchemyShoppingTrip(player);   // 1.8.11: alchemists well behind shop for herbs
     // crafting in the field (1.8.4, S: "give me something measurable" - craft skills barely moved: Alchemy

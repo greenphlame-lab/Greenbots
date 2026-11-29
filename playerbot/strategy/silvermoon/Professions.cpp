@@ -628,6 +628,13 @@ float ai::SilvermoonGatherOrderFactor(uint32 guid, uint32 skill)
     return it->second.gather == skill ? 20.0f : 1.0f;
 }
 
+// 1.8.14 master crafters: a standing "Level it" order set by the server
+void ai::SilvermoonSetLevelOrder(uint32 guid, uint32 skill)
+{
+    std::lock_guard<std::mutex> guard(orderLock);
+    orders[guid].level.insert(skill);
+}
+
 // 1.8.13 (S: "when Auto is toggled, the gather order should auto cancel and have to be re-enabled"):
 // any switch of Auto ends a Gather order - except the switch the Gather click itself makes
 void ai::SilvermoonAutoToggled(uint32 guid)
@@ -993,11 +1000,13 @@ void ai::SilvermoonLevelPass(Player* bot)
         // 1.8.12 (S: "used everything in inventory and got skill ups without being near fire, improperly fast,
         // without visible craft animation"): a real cast now - its cast time and animation, and the fire,
         // anvil or forge it needs (no fire in reach: the cast fails and nothing is made). One cast per check.
-        if (bot->IsNonMeleeSpellCasted(false) || bot->IsMoving())
+        if (bot->IsNonMeleeSpellCasted(false))
         {
             crafted = 60;
             break;
         }
+        if (bot->IsMoving())
+            bot->GetPlayerbotAI()->StopMoving();   // 1.8.14: levelling comes first - stop and craft
         bot->GetPlayerbotAI()->HandleCommand(CHAT_MSG_WHISPER, "castnc " + std::to_string(spellId) + " 1", *bot);
         if (ItemPrototype const* proto = sObjectMgr.GetItemPrototype(itemId))
             sLog.outBasic("Silvermoon: %s casts %s to level a profession", bot->GetName(), proto->Name1);
