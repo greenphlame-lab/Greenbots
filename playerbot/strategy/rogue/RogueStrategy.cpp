@@ -1399,6 +1399,12 @@ public:
     {
         // Only allow stealth actions
         const std::string& actionName = action->getName();
+        // Silvermoon 1.8.12 (S: "Chino not looting while on an action queue quest"): looting while stealthed
+        // was blocked - a rogue that stealthed toward its next objective mob left the last one unlooted
+        if (actionName == "move to loot" || actionName == "open loot" || actionName == "add all loot" ||
+            actionName == "add gathering loot" || actionName == "store loot" || actionName == "release loot" ||
+            actionName == "silvermoon lifesaver" || actionName == "silvermoon survive")
+            return 1.0f;
         if ((actionName == "unstealth") ||
             (actionName == "check stealth") ||
             (actionName == "cold blood") ||
