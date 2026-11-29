@@ -555,6 +555,14 @@ bool ai::SilvermoonQueueCommand(Player* bot, std::string const& param, std::stri
         }
         if (bot->GetLevel() < minL)
             reply += " The dungeon itself is level " + std::to_string(minL) + "-" + std::to_string(maxL) + ".";
+        // 1.8.13 (S: "clicking push should toggle me over to using the action queue automatically"): a Push
+        // with something on the queue turns "queue only" on - no wandering off to other quests meanwhile
+        if (!starts.empty() || alreadyQueued)
+        {
+            if (!q.only)
+                reply += " Queue only is on: I'll do just the queue now.";
+            q.only = true;
+        }
         sLog.outBasic("Silvermoon: %s pushed dungeon %s: %u quest chains", bot->GetName(), name.c_str(), uint32(starts.size()));
     }
     else if (verb == "clear")
