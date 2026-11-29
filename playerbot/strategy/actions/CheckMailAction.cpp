@@ -5,6 +5,7 @@
 
 #include "playerbot/PlayerbotAIConfig.h"
 using namespace ai;
+namespace ai { bool SilvermoonIsOwn(Player* bot); }
 
 bool CheckMailAction::Execute(Event& event)
 {
@@ -32,6 +33,12 @@ bool CheckMailAction::Execute(Event& event)
 
         uint32 account = sObjectMgr.GetPlayerAccountIdByGUID(owner->GetObjectGuid());
         if (sPlayerbotAIConfig.IsInRandomAccountList(account))
+            continue;
+
+        // Silvermoon 1.8.12 (S: Chino mailed items back "sent by mistake" - "he should use them when i mail
+        // him items"): your own characters keep what you mail them; the mailbox visit takes it into the
+        // bags like any other letter, and the usual upgrade check puts on what's better
+        if (SilvermoonIsOwn(bot) || account == bot->GetSession()->GetAccountId())
             continue;
 
         ProcessMail(mail, owner);
