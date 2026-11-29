@@ -628,6 +628,7 @@ void ai::SilvermoonProfBuyTools(Player* bot)
 namespace
 {
     struct GoSpot { uint32 flag; uint32 entry, map; float x, y, z; };
+    const uint32 GO_MAILBOX_FLAG = 0x40000000;   // not an NPC flag: a mailbox (game object) spot
     std::vector<GoSpot>& GoSpots()
     {
         static std::once_flag once;
@@ -643,6 +644,16 @@ namespace
                 {
                     Field* f = r->Fetch();
                     spots.push_back({ f[0].GetUInt32(), f[1].GetUInt32(), f[2].GetUInt32(), f[3].GetFloat(), f[4].GetFloat(), f[5].GetFloat() });
+                } while (r->NextRow());
+            }
+            // 1.8.12 (S: a "go to mailbox" button): mailboxes are game objects, listed with their own flag
+            if (auto r = WorldDatabase.Query("SELECT g.id, g.map, g.position_x, g.position_y, g.position_z FROM gameobject g "
+                "JOIN gameobject_template t ON t.entry = g.id WHERE t.type = 19 AND g.map IN (0, 1)"))
+            {
+                do
+                {
+                    Field* f = r->Fetch();
+                    spots.push_back({ GO_MAILBOX_FLAG, f[0].GetUInt32(), f[1].GetUInt32(), f[2].GetFloat(), f[3].GetFloat(), f[4].GetFloat() });
                 } while (r->NextRow());
             }
         });
@@ -715,7 +726,8 @@ bool ai::SilvermoonGoCommand(Player* bot, std::string const& param, std::string&
     static const std::map<std::string, std::pair<uint32, std::string>> kinds = {
         { "inn", { UNIT_NPC_FLAG_INNKEEPER, "the inn" } }, { "flight", { UNIT_NPC_FLAG_FLIGHTMASTER, "the flight master" } },
         { "ah", { UNIT_NPC_FLAG_AUCTIONEER, "the auction house" } }, { "bank", { UNIT_NPC_FLAG_BANKER, "the bank" } },
-        { "vendor", { UNIT_NPC_FLAG_VENDOR, "a vendor" } }, { "repair", { UNIT_NPC_FLAG_REPAIR, "a repair vendor" } } };
+        { "vendor", { UNIT_NPC_FLAG_VENDOR, "a vendor" } }, { "repair", { UNIT_NPC_FLAG_REPAIR, "a repair vendor" } },
+        { "mailbox", { GO_MAILBOX_FLAG, "the mailbox" } } };
     std::lock_guard<std::mutex> guard(orderLock);
     uint32 guid = bot->GetGUIDLow();
     if (param == "stop")
@@ -1308,7 +1320,7 @@ bool ai::SilvermoonGoGoal(Player* bot, SilvermoonScoredGoal& goal)
     WorldPosition here(bot);
     for (GoSpot const& s : GoSpots())
     {
-        if (!(s.flag & order.flag) || s.map != bot->GetMapId() || !Friendly(bot, s.entry))
+        if (!(s.flag & order.flag) || s.map != bot->GetMapId() || (s.flag != GO_MAILBOX_FLAG && !Friendly(bot, s.entry)))
             continue;
         if (!order.entries.empty() && !order.entries.count(s.entry))
             continue;
@@ -1332,7 +1344,7 @@ bool ai::SilvermoonGoGoal(Player* bot, SilvermoonScoredGoal& goal)
                                               : (alliance ? WorldPosition(0, -3726.0f, -583.0f, 0.0f) : WorldPosition(0, 2066.0f, 288.0f, 0.0f));
         for (GoSpot const& s : GoSpots())
         {
-            if (!(s.flag & order.flag) || s.map != otherMap || !Friendly(bot, s.entry))
+            if (!(s.flag & order.flag) || s.map != otherMap || (s.flag != GO_MAILBOX_FLAG && !Friendly(bot, s.entry)))
                 continue;
             if (!order.entries.empty() && !order.entries.count(s.entry))
                 continue;
@@ -1403,7 +1415,7 @@ bool ai::SilvermoonGoGoal(Player* bot, SilvermoonScoredGoal& goal)
     // there: within 15 yards (S: Kojimbo stood 10 yards from Ranik, behind his counter in Ratchet,
     // "heading to a vendor" and not moving - 8 yards was closer than the bot could get), or the
     // order is 20 minutes old
-    bool there = best && bestDist < 15.0f;
+    bool there = best && bestDist < (order.flag == GO_MAILBOX_FLAG ? 4.0f : 15.0f);   // a mailbox is used from close up
     bool firstArrival = there && !order.arrived;
     if (firstArrival)
     {
@@ -1447,6 +1459,9 @@ bool ai::SilvermoonGoGoal(Player* bot, SilvermoonScoredGoal& goal)
         if (bank.AutoDeposit() && SilvermoonIsOwn(bot))
             SilvermoonAwayNote(bot, "Put items in the bank");
     }
+    // Go to > Mailbox (1.8.12): take everything out
+    if (firstArrival && order.flag == GO_MAILBOX_FLAG && bot->GetPlayerbotAI())
+        bot->GetPlayerbotAI()->DoSpecificAction("mail", Event("rpg action", "take"), true);
     if (firstArrival && (order.flag & UNIT_NPC_FLAG_REPAIR))
         SilvermoonRepairNearby(bot);           // Go to > Repair (S): repair on arrival
     if (firstArrival && order.what.rfind("a bag vendor", 0) == 0)
