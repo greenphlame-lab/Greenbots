@@ -443,7 +443,7 @@ namespace
         auto const& grid = MobGrid(bot->GetMapId());
         int32 gx = int32(std::floor(x / 50.0f)), gy = int32(std::floor(y / 50.0f));
         uint32 weight = 0;
-        uint32 grey = bot->GetLevel() > 6 ? bot->GetLevel() - 6 : 0;
+        uint32 grey = bot->GetLevel() > 9 ? bot->GetLevel() - 9 : 0;   // 1.8.14: was 6 - a den of level 6-7 Wendigos killed a level 13 Chino 60 times
         for (int32 ix = gx - 1; ix <= gx + 1; ++ix)
             for (int32 iy = gy - 1; iy <= gy + 1; ++iy)
             {

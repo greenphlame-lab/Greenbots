@@ -323,12 +323,35 @@ bool FleeOutmatchedAction::isUseful()
         SilvermoonPolicy p = SilvermoonPolicyFor(bot->GetGUIDLow());
         if (!p.fleeHealth) p.fleeHealth = 30;
         if (!p.fleeMobs) p.fleeMobs = 2;
+        // 1.8.14 (S: Chino's gathering deaths - 60 in 5 hours to level 6-7 Wendigos at the Grizzled Den, one every
+        // 3 minutes from the moment 1.8.13's break-off flee went live): mobs well below the character (5+ levels)
+        // don't count toward "flee from N mobs" - running from greys only let them hit his back. And a flee that
+        // isn't shaking them off (still hit 12 s after breaking off, health above the flee line) gives up for 30 s:
+        // it fights instead.
         uint32 n = 0;
         for (ObjectGuid const& guid : AI_VALUE(std::list<ObjectGuid>, "attackers"))
             if (Unit* u = ai->GetUnit(guid))
-                if (u->IsAlive() && u->GetTypeId() == TYPEID_UNIT)
+                if (u->IsAlive() && u->GetTypeId() == TYPEID_UNIT && int32(u->GetLevel()) > int32(bot->GetLevel()) - 5)
                     ++n;
-        if (bot->GetHealthPercent() < float(p.fleeHealth) || n >= p.fleeMobs)
+        static std::mutex fleeLock;
+        static std::unordered_map<uint32, std::pair<time_t, time_t>> fleeState;   // first break-off, fight until
+        bool lowHealth = bot->GetHealthPercent() < float(p.fleeHealth);
+        if (!lowHealth && n >= p.fleeMobs)
+        {
+            std::lock_guard<std::mutex> guard(fleeLock);
+            auto& st = fleeState[bot->GetGUIDLow()];
+            time_t now = time(nullptr);
+            if (now < st.second)
+                return false;                              // fighting it out for now
+            if (!st.first || now - st.first > 60)
+                st.first = now;                            // a new flee
+            else if (now - st.first >= 12)
+            {
+                st = { 0, now + 30 };                      // not shaking them off - fight
+                return false;
+            }
+        }
+        if (lowHealth || n >= p.fleeMobs)
         {
             // logged at most every 30 seconds, so the policy can be checked (S: "not firing")
             static std::mutex logLock;

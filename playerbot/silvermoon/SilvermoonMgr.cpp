@@ -4349,6 +4349,25 @@ static void SilvermoonOwnQuickTick(Player* player)
 {
     if (!player || !player->IsInWorld() || !player->GetPlayerbotAI() || !ai::SilvermoonIsOwn(player))
         return;
+    // 1.8.14 (S: "Chino is mining, completing the animation but not looting it"): with you logged in, a node's
+    // loot opens on your client, and the bot's own pick-up step then had no right to it ("trying to open a loot
+    // without credential"). While a node's (or chest's) loot is open, your character takes it here - as it
+    // already did for its own kills since 1.8.4.
+    if (player->GetPlayerbotAI()->IsRealPlayer() && player->GetLootGuid().IsGameObject())
+        if (Loot* loot = sLootMgr.GetLoot(player))
+        {
+            WorldPacket money(CMSG_LOOT_MONEY, 0);
+            player->GetSession()->HandleLootMoneyOpcode(money);
+            for (uint8 slot = 0; slot < 16; ++slot)
+            {
+                LootItem* item = loot->GetLootItemInSlot(slot);
+                if (!item || item->isBlocked || item->GetSlotTypeForSharedLoot(player, loot) == MAX_LOOT_SLOT_TYPE)
+                    continue;
+                WorldPacket take(CMSG_AUTOSTORE_LOOT_ITEM, 1);
+                take << slot;
+                player->GetSession()->HandleAutostoreLootItemOpcode(take);
+            }
+        }
     static std::mutex quickLock;
     static std::unordered_map<uint32, time_t> quickAt;
     {
