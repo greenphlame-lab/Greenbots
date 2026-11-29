@@ -1,4 +1,5 @@
 
+#include <algorithm>
 #include "playerbot/playerbot.h"
 #include "LootRollAction.h"
 #include "playerbot/strategy/values/ItemUsageValue.h"
@@ -229,7 +230,7 @@ RollVote RollAction::CalculateRollVote(ItemQualifier& itemQualifier)
     ItemPrototype const* rollProto = sObjectMgr.GetItemPrototype(itemQualifier.GetId());
     if (needVote != ROLL_NEED && rollProto && (rollProto->Class == ITEM_CLASS_ARMOR || rollProto->Class == ITEM_CLASS_WEAPON) &&
         rollProto->InventoryType != INVTYPE_NON_EQUIP && bot->CanUseItem(rollProto) == EQUIP_ERR_OK &&
-        !(rollProto->Class == ITEM_CLASS_ARMOR && !rollProto->Armor && !rollProto->StatsCount))   // 1.8.18: not a Red Rose (no stats, no armor)
+        !(rollProto->Class == ITEM_CLASS_ARMOR && !rollProto->Armor && std::none_of(std::begin(rollProto->ItemStat), std::end(rollProto->ItemStat), [](auto const& st) { return st.ItemStatValue != 0; })))   // 1.8.18: not a Red Rose (no stats, no armor)
     {
         uint16 dest = 0;
         if (bot->CanEquipNewItem(NULL_SLOT, dest, rollProto->ItemId, true) == EQUIP_ERR_OK)
