@@ -1496,7 +1496,12 @@ bool ChooseGoalAction::Execute(Event& event)
     // spot every minute without moving). The 60-yard gathering scan picks up whatever is there.
     TravelDestination* targetDestination = best.destination;
     WorldPosition* targetPosition = best.position;
+    // 1.8.12 (S: "brain fishing and properly pathing"): not for fishing - casting at the spot only
+    // happens on a trip to a fishing destination (the "tfish" steps check its purpose), so a plain
+    // point walked the bot to the shore and it stood there. A fishing spot never counts as inactive,
+    // so the walk starts either way; its point is a reachable shore spot facing the water.
     if (best.kind == GoalKind::Gather && best.position && best.destination &&
+        best.destination->GetPurpose() != TravelDestinationPurpose::GatherFishing &&
         (SilvermoonGatherOrderFactor(bot->GetGUIDLow(), 186) > 1.0f || SilvermoonGatherOrderFactor(bot->GetGUIDLow(), 182) > 1.0f ||
          SilvermoonGatherOrderFactor(bot->GetGUIDLow(), 356) > 1.0f))
     {

@@ -786,13 +786,15 @@ bool GatherTravelDestination::IsPossible(const PlayerTravelInfo& info) const
     {
         skillId = SKILL_FISHING;
 
-        int32 reqSkillValue = sObjectMgr.GetFishingBaseSkillLevel(GetEntry());
+        int32 baseSkill = sObjectMgr.GetFishingBaseSkillLevel(GetEntry());
 
-        if (!reqSkillValue) //no fishable zone or area should be 0
+        if (!baseSkill) //no fishable zone or area should be 0
             return false;
 
-        if (reqSkillValue > 5)
-            reqSkillValue -= 5; //Give chance to levelup.
+        // Silvermoon 1.8.12: this was a second "reqSkillValue" shadowing the one checked below, so the
+        // zone's skill was never checked - a Fishing 1 bot could be sent to fish a skill-300 coast and
+        // catch nothing. Starter waters are negative (-70): anyone can fish there.
+        reqSkillValue = baseSkill > 5 ? uint32(baseSkill - 5) : 1; //Give chance to levelup.
     }
     else if (GetEntry() > 0)
     {

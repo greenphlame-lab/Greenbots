@@ -2081,6 +2081,14 @@ void RandomPlayerbotMgr::SilvermoonUpdate(uint32 elapsed)
                             me->GetPlayerbotAI()->HasStrategy("silvermoon brain", BotState::BOT_STATE_NON_COMBAT) &&
                             !me->GetPlayerbotAI()->HasStrategy("rpg maintenance", BotState::BOT_STATE_NON_COMBAT))
                             me->GetPlayerbotAI()->ChangeStrategy("+rpg maintenance", BotState::BOT_STATE_NON_COMBAT);
+                        // 1.8.12 (S: "brain fishing and properly pathing"): casting at a fishing spot lives in
+                        // "tfish" (fish while on a fishing trip), which characters on Auto lacked - a Fishing
+                        // Gather order walked them to the shore and they stood there. It only acts on a
+                        // fishing trip, which the brain picks only with that order on.
+                        if (me->GetPlayerbotAI() && !me->GetGroup() &&
+                            me->GetPlayerbotAI()->HasStrategy("silvermoon brain", BotState::BOT_STATE_NON_COMBAT) &&
+                            !me->GetPlayerbotAI()->HasStrategy("tfish", BotState::BOT_STATE_NON_COMBAT))
+                            me->GetPlayerbotAI()->ChangeStrategy("+tfish", BotState::BOT_STATE_NON_COMBAT);
                         // 1.8.1 (S: Mommy healed herself in a pull of 4 with "flee at 2 mobs" set, and no flee or
                         // lifesaver was ever logged for her): the survive step (flee rules, lifesavers, potion,
                         // rotation, walking past mobs) wasn't on her combat strategies - it's added when the AI
