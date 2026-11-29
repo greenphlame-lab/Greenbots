@@ -48,6 +48,14 @@ namespace ai
         LineOfSight lineOfSight;
 	};
 
+    // Silvermoon 1.8.11: herb and ore nodes out to minimap range (180 yards), refreshed every 10 seconds -
+    // a scan that wide every second for hundreds of gatherers would cost the server
+    class NearestGatherNodes : public NearestGameObjects
+    {
+    public:
+        NearestGatherNodes(PlayerbotAI* ai) : NearestGameObjects(ai, 180.0f, LOS_IGNORE, "nearest gather nodes") { checkInterval = 10; }
+    };
+
     class NearestDynamicObjects : public ObjectGuidListCalculatedValue
     {
     public:

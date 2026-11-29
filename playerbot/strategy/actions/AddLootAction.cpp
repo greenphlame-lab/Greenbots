@@ -283,10 +283,13 @@ bool AddGatheringLootAction::AddLoot(Player* requester, ObjectGuid guid)
     if (loot.IsEmpty() || !wo)
         return false;
 
-    if (!sServerFacade.IsWithinLOSInMap(bot, wo))
+    if (loot.skillId == SKILL_NONE)
         return false;
 
-    if (loot.skillId == SKILL_NONE)
+    // 1.8.11 (S: Chino still at Mining 1 - "nodes within 150-200 yards that are visible by the client"):
+    // the minimap tracks herbs and ore through hills; only nodes in plain sight were taken. Herb and ore
+    // nodes count without line of sight (the walk there finds the way); anything else still needs it
+    if (loot.skillId != SKILL_MINING && loot.skillId != SKILL_HERBALISM && !sServerFacade.IsWithinLOSInMap(bot, wo))
         return false;
 
     if (!loot.IsLootPossible(bot))
@@ -327,7 +330,7 @@ bool AddGatheringLootAction::AddLoot(Player* requester, ObjectGuid guid)
     // show, go grab them no matter where you're headed"): your characters pick any herb or ore node their
     // skill can gather within minimap tracking range (about 90 yards), whatever the current task
     if (loot.skillId && (loot.skillId == SKILL_MINING || loot.skillId == SKILL_HERBALISM))   // all bots (S: "not just my char")
-        gatheringDistanceToUse = std::max(gatheringDistanceToUse, 100.0f);
+        gatheringDistanceToUse = std::max(gatheringDistanceToUse, 180.0f);   // 1.8.11 (S: "150-200 yards, visible to the client")
 
     if (sServerFacade.IsDistanceGreaterThan(sServerFacade.GetDistance2d(requester, wo), gatheringDistanceToUse))
     {
