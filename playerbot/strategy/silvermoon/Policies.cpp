@@ -491,7 +491,40 @@ bool ai::SilvermoonRotationBlocks(Player* bot, uint32 spellId)
         }
         return other && !listed;
     }
-    return false;
+    // 1.8.12 (S: "Slice and Dice wasn't even in Chino's rotation but he used it"): with a rotation set, a
+    // class ability the Rotation window offers (the class's own list) but that isn't on yours isn't cast in
+    // combat. Lifesavers, Stealth/Sprint/Vanish/Evasion, ranged pulls and buffs out of combat still work.
+    if (!bot->IsInCombat())
+        return false;
+    static const std::set<std::string> always = { "vanish", "evasion", "sprint", "stealth", "blind", "gouge", "throw", "shoot", "auto shot",
+        "divine shield", "divine protection", "blessing of protection", "lay on hands", "intimidating shout", "shield wall", "last stand",
+        "retaliation", "ice block", "frost nova", "blink", "mana shield", "power word: shield", "psychic scream", "desperate prayer",
+        "death coil", "howl of terror", "feign death", "scatter shot", "frenzied regeneration", "entangling roots", "earthbind totem" };
+    if (always.count(name))
+        return false;
+    std::vector<std::pair<std::string, uint16>> mine = SilvermoonRotationFor(bot->GetGUIDLow());
+    if (mine.empty())
+        return false;
+    for (auto const& e : mine)
+        if (Lower(e.first) == name)
+            return false;
+    // the class list (what the window offers), cached a minute per character
+    static std::mutex classLock;
+    static std::unordered_map<uint32, std::pair<time_t, std::set<std::string>>> classList;
+    std::set<std::string> offered;
+    {
+        std::lock_guard<std::mutex> guard(classLock);
+        auto& c = classList[bot->GetGUIDLow()];
+        if (time(nullptr) - c.first >= MINUTE)
+        {
+            c.first = time(nullptr);
+            c.second.clear();
+            for (SilvermoonRotDefault const& d : SilvermoonDefaultRotation(bot))
+                c.second.insert(Lower(d.name));
+        }
+        offered = c.second;
+    }
+    return offered.count(name) > 0;
 }
 
 std::vector<std::pair<std::string, uint16>> ai::SilvermoonRotationFor(uint32 guid)
