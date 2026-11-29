@@ -277,6 +277,16 @@ bool ai::SilvermoonBestRelocate(Player* bot, PlayerbotAI* ai, float bestLocalSco
             if (zoneId == avoided)
                 continue;                               // died to players there twice lately
         }
+        // 1.8.12 (S: "fix the Ratchet and Mangletooth towns still fit issue"): a town is only as low as its
+        // zone - Gazlowe and Mangletooth go to 25 but the Barrens is a level-20 zone, so a level 24+ bot that
+        // went there was "outgrown" on arrival and left again. A hub in a zone the bot has outgrown is out.
+        {
+            uint32 zoneId = 0, areaId = 0;
+            sTerrainMgr.GetZoneAndAreaId(zoneId, areaId, h.map, h.x, h.y, h.z);
+            AreaTableEntry const* zoneEntry = zoneId ? GetAreaEntryByAreaID(zoneId) : nullptr;
+            if (zoneEntry && zoneEntry->area_level > 0 && int32(level) > int32(zoneEntry->area_level) + 3)
+                continue;
+        }
         // stuck at its level: somewhere other than the zone it's stuck in - and (1.8.12, S: "nudge anyone to
         // leave the Barrens": 68 of its 97 bots were 25+, in a level-20 zone, relocating to Mangletooth and
         // Gazlowe) an outgrown bot leaves the zone it outgrew, not just its town
