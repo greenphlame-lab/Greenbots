@@ -104,6 +104,7 @@ using namespace MaNGOS;
 #include "playerbot/strategy/silvermoon/ActionQueue.h"
 #include "playerbot/strategy/silvermoon/Mercenary.h"
 #include "playerbot/strategy/silvermoon/QuestItems.h"
+namespace ai { void SilvermoonTrail(Player* bot); }   // SurviveStrategy.cpp (1.8.14)
 bool SilvermoonSoldByVendor(uint32 itemId); // ItemUsageValue.cpp (1.8.11: craft pass buys vendor materials)
 #include <tuple>
 #include <set>
@@ -4228,6 +4229,23 @@ void RandomPlayerbotMgr::SilvermoonFastProcessBot(Player* player, PlayerbotAI* a
     SilvermoonRoguePoisons(player);     // 1.8.1: rogues learn, make and carry poisons
     SilvermoonBagVendorTrip(player);    // 1.8.3: your always-online alts' "vendor when N slots free"
     SilvermoonQueueHandIn(player);      // 1.8.8: queued quest done and its ender in reach - hand it in
+    if (ai::SilvermoonIsOwn(player))
+    {
+        static std::mutex trailLock;
+        static std::unordered_map<uint32, time_t> trailAt;
+        bool due = false;
+        {
+            std::lock_guard<std::mutex> guard(trailLock);
+            time_t& at = trailAt[bot];
+            if (time(nullptr) >= at + 3)
+            {
+                at = time(nullptr);
+                due = true;
+            }
+        }
+        if (due)
+            ai::SilvermoonTrail(player);   // 1.8.14: the way back, for fleeing
+    }
     if (!GetEventValue(bot, "silvermoon_dungeon"))
         ai::SilvermoonUseQuestItems(player);   // 1.8.14: quest items used on their objects and creatures
     SilvermoonTraderTick(player);       // 1.8.11: the two AH traders flip bargains; gold logged hourly

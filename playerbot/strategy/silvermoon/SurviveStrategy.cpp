@@ -5,6 +5,8 @@
 #include <mutex>
 #include <unordered_map>
 #include <cmath>
+#include <array>
+#include <deque>
 #include <vector>
 #include "playerbot/RandomPlayerbotMgr.h"
 #include "Tools/Formulas.h"
@@ -356,6 +358,28 @@ bool FleeOutmatchedAction::isUseful()
 // health): the stock flee only steps a few yards out of melee to kite and turns back to the fight. Your
 // characters now break off: stop attacking and run 45 yards straight away from the middle of the pack
 // (trying angles to either side when that way is blocked), again while the mobs are still on it.
+// 1.8.14 (S: "Chino not properly running away from 4 mobs, ran deeper into the cave rather than toward the
+// entrance"): straight away from the pack can be further in. Your characters leave a trail - where they
+// stood every 3 seconds out of combat, the last 2 minutes - and flee back along it: the newest trail point
+// 30+ yards off that's farther from the pack than they are (the way they came in). The straight-away run is
+// the fallback when there's no such point.
+static std::mutex g_trailLock;
+static std::unordered_map<uint32, std::deque<std::array<float, 4>>> g_trail;   // map, x, y, z
+
+void ai::SilvermoonTrail(Player* bot)
+{
+    if (!bot || bot->IsInCombat() || !bot->IsAlive() || bot->IsTaxiFlying())
+        return;
+    std::lock_guard<std::mutex> guard(g_trailLock);
+    auto& trail = g_trail[bot->GetGUIDLow()];
+    std::array<float, 4> here = { float(bot->GetMapId()), bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ() };
+    if (!trail.empty() && trail.back()[0] == here[0] && std::hypot(trail.back()[1] - here[1], trail.back()[2] - here[2]) < 4.0f)
+        return;
+    trail.push_back(here);
+    while (trail.size() > 40)
+        trail.pop_front();
+}
+
 bool FleeOutmatchedAction::Execute(Event& event)
 {
     if (!SilvermoonIsOwn(bot))
@@ -383,6 +407,32 @@ bool FleeOutmatchedAction::Execute(Event& event)
         return FleeAction::Execute(event);
     cx /= n;
     cy /= n;
+    {
+        std::array<float, 4> back = { -1.0f, 0.0f, 0.0f, 0.0f };
+        {
+            std::lock_guard<std::mutex> guard(g_trailLock);
+            auto it = g_trail.find(bot->GetGUIDLow());
+            float mine = std::hypot(bot->GetPositionX() - cx, bot->GetPositionY() - cy);
+            if (it != g_trail.end())
+                for (auto p = it->second.rbegin(); p != it->second.rend(); ++p)
+                    if ((*p)[0] == float(bot->GetMapId()) && std::hypot((*p)[1] - bot->GetPositionX(), (*p)[2] - bot->GetPositionY()) >= 30.0f &&
+                        std::hypot((*p)[1] - cx, (*p)[2] - cy) > mine + 10.0f)
+                    {
+                        back = *p;
+                        break;
+                    }
+        }
+        if (back[0] >= 0.0f)
+        {
+            bot->AttackStop();
+            SET_AI_VALUE(ObjectGuid, "current target", ObjectGuid());
+            if (MoveTo(bot->GetMapId(), back[1], back[2], back[3], false, false, false, true))
+            {
+                sLog.outBasic("Silvermoon: %s breaks off and runs back the way it came from %u mobs (%.0f%% health)", bot->GetName(), n, bot->GetHealthPercent());
+                return true;
+            }
+        }
+    }
     float away = std::atan2(bot->GetPositionY() - cy, bot->GetPositionX() - cx);
     for (float off : { 0.0f, 0.6f, -0.6f, 1.2f, -1.2f, 1.8f, -1.8f })
     {

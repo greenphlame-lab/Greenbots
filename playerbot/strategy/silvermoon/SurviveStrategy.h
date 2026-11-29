@@ -82,6 +82,9 @@ namespace ai
         Unit* GuardOnBot();
     };
 
+    // 1.8.14: your characters' trail (where they walked lately, out of combat) - the way back when fleeing
+    void SilvermoonTrail(Player* bot);
+
     class FleeOutmatchedAction : public FleeAction
     {
     public:
