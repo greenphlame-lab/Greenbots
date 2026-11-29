@@ -717,6 +717,16 @@ namespace ai
         bool isUseful() override 
         { 
             Unit* target = GetTarget();
+            // Silvermoon 1.8.17 (S: "pally should also not be bopping me as tank"): a real player has no tank
+            // strategy for the bots to see, so a warrior, paladin or druid you play counts as a possible tank and
+            // never gets Blessing of Protection (it stops your own melee and drops threat)
+            if (target && target->IsPlayer())
+            {
+                Player* tp = (Player*)target;
+                bool real = tp->GetSession() && tp->GetSession()->GetRemoteAddress() != "disconnected/bot";
+                if (real && (tp->getClass() == CLASS_WARRIOR || tp->getClass() == CLASS_PALADIN || tp->getClass() == CLASS_DRUID))
+                    return false;
+            }
             if(target && target->IsPlayer() && !ai->IsTank((Player*)target))
             {
                 return CastProtectSpellAction::isUseful();
