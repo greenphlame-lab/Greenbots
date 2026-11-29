@@ -2,6 +2,7 @@
 #include "playerbot/playerbot.h"
 #include "PaladinActions.h"
 
+#include <algorithm>
 using namespace ai;
 
 namespace
@@ -135,6 +136,19 @@ std::string CastBlessingAction::GetBlessingForTarget(Unit* target)
     return chosenBlessing;
 }
 
+// Silvermoon 1.8.17 (S: "pally bot putting Salvation on me when I'm main tank"): Blessing of Salvation cuts
+// threat, so it's never put on a tank (a bot set to tank) or on a real player - you decide your own
+static std::vector<std::string> SilvermoonNoSalvation(PlayerbotAI* ai, Unit* target, std::vector<std::string> blessings)
+{
+    if (!target || target->GetTypeId() != TYPEID_PLAYER)
+        return blessings;
+    Player* player = (Player*)target;
+    bool real = player->GetSession() && player->GetSession()->GetRemoteAddress() != "disconnected/bot";
+    if (real || PlayerbotAI::IsTank(player, true))
+        blessings.erase(std::remove(blessings.begin(), blessings.end(), std::string("blessing of salvation")), blessings.end());
+    return blessings;
+}
+
 std::vector<std::string> CastPveBlessingAction::GetPossibleBlessingsForTarget(Unit* target) const
 {
     std::vector<std::string> blessings;
@@ -169,7 +183,7 @@ std::vector<std::string> CastPveBlessingAction::GetPossibleBlessingsForTarget(Un
         }
     }
 
-    return blessings;
+    return SilvermoonNoSalvation(ai, target, blessings);
 }
 
 std::vector<std::string> CastPvpBlessingAction::GetPossibleBlessingsForTarget(Unit* target) const
@@ -206,7 +220,7 @@ std::vector<std::string> CastPvpBlessingAction::GetPossibleBlessingsForTarget(Un
         }
     }
 
-    return blessings;
+    return SilvermoonNoSalvation(ai, target, blessings);
 }
 
 std::vector<std::string> CastRaidBlessingAction::GetPossibleBlessingsForTarget(Unit* target) const
@@ -243,7 +257,7 @@ std::vector<std::string> CastRaidBlessingAction::GetPossibleBlessingsForTarget(U
         }
     }
 
-    return blessings;
+    return SilvermoonNoSalvation(ai, target, blessings);
 }
 
 Unit* CastBlessingOnPartyAction::GetTarget()
@@ -394,7 +408,7 @@ std::vector<std::string> CastPveBlessingOnPartyAction::GetPossibleBlessingsForTa
         blessings = { "blessing of might", "blessing of kings", "blessing of light", "blessing of sanctuary" };
     }
 
-    return blessings;
+    return SilvermoonNoSalvation(ai, target, blessings);
 }
 
 std::vector<std::string> CastPvpBlessingOnPartyAction::GetPossibleBlessingsForTarget(Unit* target) const
@@ -447,7 +461,7 @@ std::vector<std::string> CastPvpBlessingOnPartyAction::GetPossibleBlessingsForTa
         blessings = { "blessing of might", "blessing of kings", "blessing of light", "blessing of sanctuary" };
     }
 
-    return blessings;
+    return SilvermoonNoSalvation(ai, target, blessings);
 }
 
 std::vector<std::string> CastRaidBlessingOnPartyAction::GetPossibleBlessingsForTarget(Unit* target) const
@@ -500,5 +514,5 @@ std::vector<std::string> CastRaidBlessingOnPartyAction::GetPossibleBlessingsForT
         blessings = { "blessing of might", "blessing of kings", "blessing of sanctuary", "blessing of light" };
     }
 
-    return blessings;
+    return SilvermoonNoSalvation(ai, target, blessings);
 }
