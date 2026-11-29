@@ -5,6 +5,7 @@
 #include "playerbot/TravelNode.h"
 #include "Globals/ObjectMgr.h"
 #include "Server/SQLStorages.h"
+#include "Server/DBCStores.h"
 #include "Grids/GridNotifiers.h"
 #include "Grids/GridNotifiersImpl.h"
 #include "Grids/CellImpl.h"
@@ -16,6 +17,7 @@
 #include <mutex>
 #include <set>
 #include <sstream>
+#include <tuple>
 #include <unordered_map>
 #include <vector>
 
@@ -115,7 +117,8 @@ namespace
             case AQ_QUEST:
             {
                 Quest const* q = sObjectMgr.GetQuestTemplate(s.a);
-                return std::string("Quest: ") + (q ? q->GetTitle() : "#" + std::to_string(s.a)) + (s.b ? " (whole chain)" : "");
+                return std::string("Quest: ") + (q ? q->GetTitle() : "#" + std::to_string(s.a)) + ((s.b & 1) ? " (whole chain)" : "") +
+                    ((s.b >> 8) ? " - up to the dungeon" : "");
             }
             case AQ_GRIND:
             {
@@ -179,6 +182,97 @@ namespace
         sLog.outBasic("Silvermoon: %s %s", bot->GetName(), text.c_str());
         SilvermoonAwayNote(bot, text);
     }
+
+    // 1.8.12 push dungeon (S: "click push deadmines and my bot will work to gather all quests including
+    // chains and prep for doing deadmines"). The dungeons are the ones bot parties run (SilvermoonMgr).
+    std::string DungeonName(std::string const& key)
+    {
+        static const std::unordered_map<std::string, std::string> names = {
+            { "rfc", "Ragefire Chasm" }, { "wc", "Wailing Caverns" }, { "dm", "The Deadmines" }, { "sfk", "Shadowfang Keep" },
+            { "stocks", "The Stockade" }, { "bfd", "Blackfathom Deeps" }, { "gnomer", "Gnomeregan" }, { "rfk", "Razorfen Kraul" },
+            { "smgy", "Scarlet Monastery: Graveyard" }, { "smlib", "Scarlet Monastery: Library" }, { "smarm", "Scarlet Monastery: Armory" },
+            { "smcath", "Scarlet Monastery: Cathedral" }, { "rfd", "Razorfen Downs" }, { "ulda", "Uldaman" }, { "zf", "Zul'Farrak" },
+            { "mara", "Maraudon" }, { "st", "Sunken Temple" }, { "brd", "Blackrock Depths" }, { "lbrs", "Lower Blackrock Spire" },
+            { "scholo", "Scholomance" }, { "stratlive", "Stratholme: Live" }, { "stratud", "Stratholme: Undead" },
+            { "dme", "Dire Maul: East" }, { "dmw", "Dire Maul: West" }, { "dmn", "Dire Maul: North" } };
+        auto it = names.find(key);
+        return it != names.end() ? it->second : key;
+    }
+
+    // quests for a dungeon: given for its zone, or asking for a creature spawned in it or a quest item
+    // one of its creatures drops (cached per map)
+    std::set<uint32> const& DungeonQuests(uint32 map)
+    {
+        static std::mutex lock;
+        static std::unordered_map<uint32, std::set<uint32>> cache;
+        std::lock_guard<std::mutex> guard(lock);
+        auto it = cache.find(map);
+        if (it != cache.end())
+            return it->second;
+        std::set<uint32>& out = cache[map];
+        std::string zones;
+        for (uint32 i = 0; i < sAreaStore.GetNumRows(); ++i)
+            if (AreaTableEntry const* area = sAreaStore.LookupEntry(i))
+                if (area->mapid == map && !area->zone)
+                    zones += (zones.empty() ? "" : ",") + std::to_string(area->ID);
+        if (zones.empty())
+            zones = "0";
+        if (auto r = WorldDatabase.PQuery(
+            "SELECT q.entry FROM quest_template q WHERE q.ZoneOrSort IN (%s) "
+            "UNION SELECT q.entry FROM quest_template q JOIN creature c ON c.id > 0 AND c.id IN (q.ReqCreatureOrGOId1, q.ReqCreatureOrGOId2, q.ReqCreatureOrGOId3, q.ReqCreatureOrGOId4) WHERE c.map = %u "
+            "UNION SELECT q.entry FROM quest_template q JOIN creature_loot_template l ON l.item > 0 AND l.item IN (q.ReqItemId1, q.ReqItemId2, q.ReqItemId3, q.ReqItemId4) "
+            "JOIN item_template i ON i.entry = l.item AND i.class = 12 JOIN creature_template t ON t.LootId = l.entry AND t.LootId > 0 JOIN creature c ON c.id = t.entry WHERE c.map = %u",
+            zones.c_str(), map, map))
+        {
+            do { out.insert(r->Fetch()[0].GetUInt32()); } while (r->NextRow());
+        }
+        return out;
+    }
+
+    bool ForMe(Player* bot, Quest const* q)
+    {
+        return q && bot->SatisfyQuestRace(q, false) && bot->SatisfyQuestClass(q, false);
+    }
+
+    // the first quest of the chain leading to this one that the bot hasn't handed in yet
+    uint32 ChainStart(Player* bot, uint32 id)
+    {
+        static std::once_flag once;
+        static std::unordered_multimap<uint32, uint32> before;   // quest -> quests whose next in chain it is
+        std::call_once(once, []()
+        {
+            for (auto const& [qid, qp] : sObjectMgr.GetQuestTemplates())
+                if (qp && qp->GetNextQuestInChain())
+                    before.insert({ qp->GetNextQuestInChain(), qid });
+        });
+        uint32 cur = id;
+        for (int i = 0; i < 25; ++i)
+        {
+            Quest const* q = sObjectMgr.GetQuestTemplate(cur);
+            if (!q)
+                break;
+            uint32 prev = 0;
+            if (q->GetPrevQuestId() > 0)
+                prev = uint32(q->GetPrevQuestId());
+            else
+            {
+                auto range = before.equal_range(cur);
+                for (auto it = range.first; it != range.second && !prev; ++it)
+                    if (ForMe(bot, sObjectMgr.GetQuestTemplate(it->second)))
+                        prev = it->second;
+            }
+            if (!prev || bot->GetQuestRewardStatus(prev) || !ForMe(bot, sObjectMgr.GetQuestTemplate(prev)))
+                break;
+            cur = prev;
+        }
+        return cur;
+    }
+}
+
+namespace ai
+{
+    // SilvermoonMgr.cpp: the dungeons bot parties run - key, map, level range
+    std::vector<std::tuple<std::string, uint32, uint32, uint32>> SilvermoonDungeonRefs();
 }
 
 bool ai::SilvermoonQueueCommand(Player* bot, std::string const& param, std::string& reply, std::vector<std::string>& messages)
@@ -236,6 +330,26 @@ bool ai::SilvermoonQueueCommand(Player* bot, std::string const& param, std::stri
                 found.push_back({ std::abs(int32(ci->MinLevel + ci->MaxLevel) / 2 - level),
                     std::to_string(id) + "|" + Clean(ci->Name) + " (" + std::to_string(ci->MinLevel) +
                     (ci->MaxLevel != ci->MinLevel ? "-" + std::to_string(ci->MaxLevel) : "") + ")" });
+            }
+        }
+        else if (what == "dungeon")
+        {
+            // dungeons near your level (5 under its range to 5 over), with the quests you could still do there
+            auto refs = SilvermoonDungeonRefs();
+            for (size_t i = 0; i < refs.size(); ++i)
+            {
+                auto const& [key, map, minL, maxL] = refs[i];
+                if (level + 5 < int32(minL) || level > int32(maxL) + 5)
+                    continue;
+                uint32 quests = 0;
+                for (uint32 id : DungeonQuests(map))
+                {
+                    Quest const* dq = sObjectMgr.GetQuestTemplate(id);
+                    if (ForMe(bot, dq) && !bot->GetQuestRewardStatus(id))
+                        ++quests;
+                }
+                found.push_back({ std::abs(int32(minL + maxL) / 2 - level), std::to_string(i + 1) + "|" + Clean(DungeonName(key)) + " (" +
+                    std::to_string(minL) + "-" + std::to_string(maxL) + ", " + std::to_string(quests) + " quests)" });
             }
         }
         else
@@ -352,8 +466,88 @@ bool ai::SilvermoonQueueCommand(Player* bot, std::string const& param, std::stri
         ss >> n;
         if (!n || n > q.steps.size() || q.steps[n - 1].kind != AQ_QUEST)
             return false;
-        q.steps[n - 1].b = q.steps[n - 1].b ? 0 : 1;
-        reply = Label(q.steps[n - 1]) + (q.steps[n - 1].b ? ": whole chain on." : ": this quest only.");
+        q.steps[n - 1].b ^= 1;                 // (the "up to the dungeon" mark sits above bit 0)
+        reply = Label(q.steps[n - 1]) + ((q.steps[n - 1].b & 1) ? ": whole chain on." : ": this quest only.");
+    }
+    else if (verb == "dungeon")
+    {
+        // 1.8.12 push dungeon: every quest for it this character can do, each from the first quest of its
+        // chain not yet handed in, whole chain on, stopping once the dungeon's own quest is in the log -
+        // then train, repair and a vendor stop
+        uint32 n = 0;
+        ss >> n;
+        auto refs = SilvermoonDungeonRefs();
+        if (!n || n > refs.size())
+            return false;
+        auto const& [key, map, minL, maxL] = refs[n - 1];
+        std::set<uint32> queued;
+        for (AqStep const& st : q.steps)
+            if (st.kind == AQ_QUEST)
+                queued.insert(st.a);
+        std::set<uint32> const& onContinents = QuestsOnMap(0);
+        std::set<uint32> const& onKalimdor = QuestsOnMap(1);
+        std::vector<std::pair<uint32, uint32>> starts;       // (level, quest)
+        std::vector<std::string> later;
+        for (uint32 id : DungeonQuests(map))
+        {
+            Quest const* dq = sObjectMgr.GetQuestTemplate(id);
+            if (!ForMe(bot, dq) || bot->GetQuestRewardStatus(id))
+                continue;
+            uint32 start = ChainStart(bot, id);
+            Quest const* sq = sObjectMgr.GetQuestTemplate(start);
+            if (!ForMe(bot, sq) || queued.count(start))
+                continue;
+            QuestStatus st = bot->GetQuestStatus(start);
+            bool inLog = st == QUEST_STATUS_INCOMPLETE || st == QUEST_STATUS_COMPLETE;
+            if (!inLog)
+            {
+                if (!onContinents.count(start) && !onKalimdor.count(start))
+                    continue;                  // started from an item, not a quest giver
+                if (!bot->CanTakeQuest(sq, false))
+                {
+                    if (sq->GetMinLevel() > bot->GetLevel())
+                        later.push_back(std::string(sq->GetTitle()) + " (level " + std::to_string(sq->GetMinLevel()) + ")");
+                    continue;
+                }
+            }
+            queued.insert(start);
+            starts.push_back({ sq->GetMinLevel(), start });
+        }
+        std::sort(starts.begin(), starts.end());
+        size_t room = QUEUE_MAX > q.steps.size() + 3 ? QUEUE_MAX - q.steps.size() - 3 : 0;
+        if (starts.size() > room)
+            starts.resize(room);
+        std::string titles;
+        for (auto const& [lvl, start] : starts)
+        {
+            AqStep s;
+            s.kind = AQ_QUEST;
+            s.a = start;
+            s.b = 1 | (map << 8);
+            q.steps.push_back(s);
+            Quest const* sq = sObjectMgr.GetQuestTemplate(start);
+            titles += (titles.empty() ? "" : ", ") + std::string(sq ? sq->GetTitle() : "?");
+        }
+        if (q.steps.size() + 3 <= QUEUE_MAX)
+        {
+            AqStep train; train.kind = AQ_TRAIN; q.steps.push_back(train);
+            AqStep repair; repair.kind = AQ_GO; repair.a = 5; q.steps.push_back(repair);
+            AqStep vendor; vendor.kind = AQ_GO; vendor.a = 4; q.steps.push_back(vendor);
+        }
+        std::string name = DungeonName(key);
+        reply = starts.empty() ? "No quests for " + name + " to pick up right now" : "Pushed " + name + ": " + std::to_string(starts.size()) +
+            " quest chain" + (starts.size() == 1 ? "" : "s") + " up to the dungeon (" + titles + ")";
+        reply += ", then train, repair and a vendor stop.";
+        if (!later.empty())
+        {
+            reply += " Not yet:";
+            for (size_t i = 0; i < later.size() && i < 4; ++i)
+                reply += (i ? ", " : " ") + later[i];
+            reply += ".";
+        }
+        if (bot->GetLevel() < minL)
+            reply += " The dungeon itself is level " + std::to_string(minL) + "-" + std::to_string(maxL) + ".";
+        sLog.outBasic("Silvermoon: %s pushed dungeon %s: %u quest chains", bot->GetName(), name.c_str(), uint32(starts.size()));
     }
     else if (verb == "clear")
     {
@@ -464,7 +658,7 @@ int ai::SilvermoonQueueStep(Player* bot, uint8_t& kind, uint32_t& id)
                     end = "done";
                     // whole chain (1.8.2, S: "complete entire quest chain"): on to the chain's next
                     // quest, as the same step, until the chain ends or the next one can't be taken
-                    if (s.b)
+                    if (s.b & 1)
                     {
                         uint32 next = quest->GetNextQuestInChain();
                         if (!next && quest->GetNextQuestId() > 0)
@@ -490,6 +684,9 @@ int ai::SilvermoonQueueStep(Player* bot, uint8_t& kind, uint32_t& id)
                 }
                 else if (st != QUEST_STATUS_INCOMPLETE && st != QUEST_STATUS_COMPLETE && !bot->CanTakeQuest(quest, false))
                     end = "failed (can't take it)";
+                // pushed for a dungeon (1.8.12): a quest whose work is in the dungeon is ready once it's in the log
+                else if ((s.b >> 8) && st == QUEST_STATUS_INCOMPLETE && DungeonQuests(s.b >> 8).count(s.a))
+                    end = "ready (in the log for the dungeon)";
                 break;
             }
             case AQ_GRIND:

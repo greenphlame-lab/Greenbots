@@ -101,6 +101,7 @@ using namespace MaNGOS;
 #include "playerbot/strategy/silvermoon/Policies.h"
 #include "playerbot/strategy/silvermoon/Professions.h"
 #include "playerbot/strategy/silvermoon/ActionQueue.h"
+#include "playerbot/strategy/silvermoon/Mercenary.h"
 bool SilvermoonSoldByVendor(uint32 itemId); // ItemUsageValue.cpp (1.8.11: craft pass buys vendor materials)
 #include <tuple>
 #include <cmath>
@@ -183,6 +184,18 @@ static const std::map<std::string, SilvermoonDungeon> g_silvermoonDungeons = {
     // Dire Maul North: Guard Mol'dar, Stomper Kreeg, Guard Fengus, Guard Slip'kik, Captain Kromcrush, King Gordok; final: King Gordok
     {"dmn", {429, 57, 60, 254.92f, -19.46f, -2.56f, 5.50f, 11501, {14326, 14322, 14321, 14323, 14325, 11501}}},
 };
+
+// 1.8.12: the action queue's "push dungeon" lists these
+namespace ai
+{
+    std::vector<std::tuple<std::string, uint32, uint32, uint32>> SilvermoonDungeonRefs()
+    {
+        std::vector<std::tuple<std::string, uint32, uint32, uint32>> out;
+        for (auto const& [key, d] : g_silvermoonDungeons)
+            out.push_back({ key, d.map, d.minLevel, d.maxLevel });
+        return out;
+    }
+}
 
 // Doors near a committed bot-only party are opened for them (the Deadmines' Iron Clad Door
 // needs the cannon event, which bots cannot run).
@@ -2053,6 +2066,8 @@ void RandomPlayerbotMgr::SilvermoonUpdate(uint32 elapsed)
                 sRandomPlayerbotMgr.AddPlayerBot(g, account);
                 sLog.outBasic("Silvermoon: character %u is on Auto or always online and nobody is playing it, logging it in as a bot", g);
             }
+            // 1.8.12 mercenaries: joins, hourly pay, leaving
+            ai::SilvermoonMercTick();
             // the in-game panel: every logged-in player gets its own character's state
             for (auto& i : sRandomPlayerbotMgr.GetPlayers())
                 if (Player* me = i.second)

@@ -1,6 +1,7 @@
 #include "playerbot/playerbot.h"
 #include "playerbot/strategy/silvermoon/Policies.h"
 #include "playerbot/strategy/silvermoon/ActionQueue.h"
+#include "playerbot/strategy/silvermoon/Mercenary.h"
 #include "playerbot/strategy/silvermoon/Professions.h"
 #include "playerbot/PlayerbotAIConfig.h"
 #include "PlayerbotDbStore.h"
@@ -789,6 +790,22 @@ std::list<std::string> PlayerbotHolder::HandlePlayerbotCommand(const std::string
                 master->GetPlayerbotAI()->GetAiObjectContext()->GetValue<int>("manual int", "silvermoon goal retry at")->Set(0);
             master->GetPlayerbotAI()->TellPlayerNoFacing(master, reply);
         }
+        return messages;
+    }
+    // mercenaries (1.8.12): "pol merc ..." - the Hire window gets the lists back
+    if (master && command == "pol" && param.rfind("merc ", 0) == 0 && master->GetSession())
+    {
+        std::string reply;
+        std::vector<std::string> out;
+        if (!ai::SilvermoonMercCommand(master, param.substr(5), reply, out))
+            reply = "Usage: merc list | hire <id> | fire <id> | show";
+        for (std::string const& msg : out)
+        {
+            WorldPacket packet;
+            ChatHandler::BuildChatPacket(packet, CHAT_MSG_PARTY, msg.c_str(), LANG_ADDON, CHAT_TAG_NONE, master->GetObjectGuid(), master->GetName());
+            master->GetSession()->SendPacket(packet);
+        }
+        ChatHandler(master->GetSession()).SendSysMessage(("|cffffd100Mercenary:|r " + reply).c_str());
         return messages;
     }
     // the class's default rotation for the Rotation window (1.7.1)
