@@ -1864,7 +1864,11 @@ static bool SilvermoonCraftPass(Player* bot, bool allowBuying)
             continue;
         // ...and the station: an anvil, forge or cooking fire in reach, or the recipe waits while the bot walks
         // to the nearest one (in a city; in the field it just waits)
-        if (spell->RequiresSpellFocus && !SilvermoonNearestFocus(bot, spell->RequiresSpellFocus, 8.0f))
+        GameObject* station = spell->RequiresSpellFocus ? SilvermoonNearestFocus(bot, spell->RequiresSpellFocus, 30.0f) : nullptr;
+        // 1.8.14b (log: bots walked to a campfire 6 times and stopped 10-26 yards short - a fire can't be stood
+        // in, and 8 yards was tighter than a station's own reach): in reach = within the station's radius
+        if (spell->RequiresSpellFocus && (!station ||
+            bot->GetDistance(station) > std::max(5.0f, float(station->GetGOInfo()->spellFocus.dist) - 1.0f)))
         {
             if (!wantFocus)
                 wantFocus = spell->RequiresSpellFocus;
@@ -2003,7 +2007,15 @@ static bool SilvermoonCraftPass(Player* bot, bool allowBuying)
     {
         if (GameObject* station = SilvermoonNearestFocus(bot, wantFocus, 250.0f))
         {
-            bot->GetMotionMaster()->MovePoint(0, station->GetPositionX(), station->GetPositionY(), station->GetPositionZ(), FORCED_MOVEMENT_RUN);
+            // to a spot 3 yards from it on the bot's side (the fire or anvil itself can't be walked into), and
+            // stopped there: nothing else moves it for the next 40 seconds while the next pass comes
+            float angle = station->GetAngle(bot);
+            float tx = station->GetPositionX() + std::cos(angle) * 3.0f, ty = station->GetPositionY() + std::sin(angle) * 3.0f;
+            float tz = station->GetPositionZ();
+            bot->UpdateAllowedPositionZ(tx, ty, tz);
+            if (PlayerbotAI* sai = bot->GetPlayerbotAI())
+                sai->GetAiObjectContext()->GetValue<int>("manual int", "silvermoon goal retry at")->Set(int(time(nullptr) + 45));
+            bot->GetMotionMaster()->MovePoint(0, tx, ty, tz, FORCED_MOVEMENT_RUN);
             {
                 std::lock_guard<std::mutex> guard(g_craftSoonLock);
                 g_craftSoon[bot->GetGUIDLow()] = time(nullptr) + 40;   // the next pass, at the station
