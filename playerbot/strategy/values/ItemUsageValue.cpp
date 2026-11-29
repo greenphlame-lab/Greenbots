@@ -941,6 +941,20 @@ ItemUsage ItemUsageValue::QueryItemUsageForEquip(ItemQualifier& itemQualifier, P
     if (itemProto->Class == ITEM_CLASS_WEAPON &&
         !sRandomItemMgr.ShouldEquipWeaponForSpec(bot->getClass(), specId, itemProto))
     {
+        // Silvermoon 1.8.11 (S: Chino didn't put on Blade of Cunning, a quest-reward dagger far better than
+        // his broken Anvilmar Knife): a level-11 rogue with no talents counts as "combat", which only
+        // takes swords and maces - so a dagger was never an upgrade over a dagger. A weapon of the type
+        // it already wields, or with clearly more damage per second (25%+) or replacing a broken one,
+        // is still an upgrade
+        ItemPrototype const* op = oldItem ? oldItem->GetProto() : nullptr;
+        bool sameType = op && op->Class == ITEM_CLASS_WEAPON && op->SubClass == itemProto->SubClass;
+        auto dpsOf = [](ItemPrototype const* p) { return p && p->Delay ? (p->Damage[0].DamageMin + p->Damage[0].DamageMax) / 2.0f / (p->Delay / 1000.0f) : 0.0f; };
+        bool oldBroken = oldItem && oldItem->GetUInt32Value(ITEM_FIELD_MAXDURABILITY) && !oldItem->GetUInt32Value(ITEM_FIELD_DURABILITY);
+        bool clearlyBetter = op && op->Class == ITEM_CLASS_WEAPON && (dpsOf(itemProto) >= dpsOf(op) * 1.25f || (oldBroken && dpsOf(itemProto) >= dpsOf(op)));
+        if (oldItem && !sameType && !clearlyBetter)
+            return ItemUsage::ITEM_USAGE_NONE;
+        if (oldItem && (sameType || clearlyBetter) && dpsOf(itemProto) > dpsOf(op))
+            return ItemUsage::ITEM_USAGE_EQUIP;
         if (oldItem)
             return ItemUsage::ITEM_USAGE_NONE;
     }
