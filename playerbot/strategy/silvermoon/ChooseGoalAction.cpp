@@ -1306,11 +1306,28 @@ bool ChooseGoalAction::Execute(Event& event)
         if (SilvermoonQueueStep(bot, qKind, qId) == 2)
         {
             std::vector<SilvermoonScoredGoal> fitting;
+            // 1.8.11 (S: "shouldn't he have gone to repair at some point?" - Chino's gear broke at 2:08 PM and
+            // with queue only he never left his quest to fix it): broken gear or full bags come first - a
+            // repair or vendor goal is kept alongside the step and goes ahead of it
+            uint32 brokenNow = 0;
+            for (uint8 slot = EQUIPMENT_SLOT_START; slot < EQUIPMENT_SLOT_END; ++slot)
+                if (Item* item = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, slot))
+                    if (item->GetUInt32Value(ITEM_FIELD_MAXDURABILITY) && !item->GetUInt32Value(ITEM_FIELD_DURABILITY))
+                        ++brokenNow;
+            bool needRepair = brokenNow >= 2 && bot->GetMoney() > 0;
+            bool needVendor = AI_VALUE(uint8, "bag space") > 90 || SilvermoonCashOut(bot);
             for (SilvermoonScoredGoal const& g : goals)
             {
                 TravelDestination* d = g.destination;
                 if (!d)
                     continue;
+                if ((needRepair && g.kind == GoalKind::Repair) || (needVendor && g.kind == GoalKind::Vendor))
+                {
+                    fitting.push_back(g);
+                    fitting.back().score.score = std::max(fitting.back().score.score, 1.0f) * 100000.0f;
+                    fitting.back().score.reason = "queue paused for upkeep: " + fitting.back().score.reason;
+                    continue;
+                }
                 bool ok = false;
                 if (qKind == AQ_QUEST)
                 {
