@@ -239,7 +239,8 @@ RollVote RollAction::CalculateRollVote(ItemQualifier& itemQualifier)
                 sRandomItemMgr.ShouldEquipArmorForSpec(bot->getClass(), sRandomItemMgr.GetPlayerSpecId(bot), rollProto);
             bool weaponFits = rollProto->Class != ITEM_CLASS_WEAPON ||
                 sRandomItemMgr.ShouldEquipWeaponForSpec(bot->getClass(), sRandomItemMgr.GetPlayerSpecId(bot), rollProto);
-            if (armorFits && weaponFits && (!wornProto || (rollProto->Quality > wornProto->Quality && rollProto->ItemLevel > wornProto->ItemLevel)))
+            if (armorFits && weaponFits && (!wornProto || (rollProto->Quality > wornProto->Quality && rollProto->ItemLevel > wornProto->ItemLevel) ||
+                (rollProto->Quality >= wornProto->Quality && rollProto->ItemLevel >= wornProto->ItemLevel + 5))   // same quality, 5+ item levels up (Illusionary Rod over Rod of the Sleepwalker))
                 needVote = ROLL_NEED;
         }
     }
