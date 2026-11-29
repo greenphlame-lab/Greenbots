@@ -106,6 +106,7 @@ using namespace MaNGOS;
 #include "playerbot/strategy/silvermoon/QuestItems.h"
 bool SilvermoonSoldByVendor(uint32 itemId); // ItemUsageValue.cpp (1.8.11: craft pass buys vendor materials)
 #include <tuple>
+#include <set>
 #include <cmath>
 #include "playerbot/silvermoon/Crowd.h"
 #include "playerbot/LootObjectStack.h"
@@ -1675,6 +1676,41 @@ namespace
     }
 }
 
+// 1.8.14 (S: "they should be doing all of this in a major city - Craft: check if it has the hammer, if so path to
+// a nearby anvil and begin crafting; if not, buy the hammer, then path to the anvil"): the objects that are a
+// recipe's spell focus (anvil, forge, cooking fire...), by focus id
+static std::vector<uint32> const& SilvermoonFocusObjects(uint32 focus)
+{
+    static std::mutex lock;
+    static std::map<uint32, std::vector<uint32>> cache;
+    std::lock_guard<std::mutex> guard(lock);
+    auto it = cache.find(focus);
+    if (it != cache.end())
+        return it->second;
+    std::vector<uint32>& out = cache[focus];
+    if (auto r = WorldDatabase.PQuery("SELECT entry FROM gameobject_template WHERE type = %u AND data0 = %u", uint32(GAMEOBJECT_TYPE_SPELL_FOCUS), focus))
+        do { out.push_back(r->Fetch()[0].GetUInt32()); } while (r->NextRow());
+    return out;
+}
+
+// the nearest object of that focus within range, or null
+static GameObject* SilvermoonNearestFocus(Player* bot, uint32 focus, float range)
+{
+    std::vector<uint32> const& list = SilvermoonFocusObjects(focus);
+    if (list.empty())
+        return nullptr;
+    std::set<uint32> entries(list.begin(), list.end());
+    std::list<GameObject*> gos;
+    MaNGOS::AllGameObjectEntriesListInObjectRangeCheck check(*bot, entries, range);
+    MaNGOS::GameObjectListSearcher<MaNGOS::AllGameObjectEntriesListInObjectRangeCheck> searcher(gos, check);
+    Cell::VisitGridObjects(bot, searcher, range);
+    GameObject* best = nullptr;
+    for (GameObject* go : gos)
+        if (go && go->IsSpawned() && (!best || bot->GetDistance(go) < bot->GetDistance(best)))
+            best = go;
+    return best;
+}
+
 // Silvermoon patch: professions without economy creep. Called for a bot that is resting in a
 // town or city. For every recipe it knows that would still raise its skill, or that makes
 // gear it would equip:
@@ -1695,6 +1731,7 @@ static bool SilvermoonCraftPass(Player* bot, bool allowBuying)
     bool inCapital = capitals.count(bot->GetZoneId()) > 0;
     uint32 crafted = 0;
     bool bought = false;
+    uint32 wantFocus = 0;                 // 1.8.14: a recipe it could make at an anvil/forge/fire not in reach
 
     // New recipes and profession ranks from the trainer, in a capital city: only for professions
     // the bot already has, only what its skill and level allow, and only when one costs less
@@ -1794,9 +1831,30 @@ static bool SilvermoonCraftPass(Player* bot, bool allowBuying)
         bool toolMissing = false;
         for (uint8 i = 0; i < MAX_SPELL_TOTEMS; ++i)
             if (spell->Totem[i] && !bot->HasItemCount(spell->Totem[i], 1))
-                toolMissing = true;
+            {
+                // in a city: a tool the trade vendors sell (hammer, pick, copper rod...) is bought there
+                ItemPrototype const* tool = sObjectMgr.GetItemPrototype(spell->Totem[i]);
+                ItemPosCountVec toolDest;
+                if (inCapital && tool && SilvermoonSoldByVendor(tool->ItemId) && tool->BuyPrice && bot->GetMoney() >= tool->BuyPrice + 100 &&
+                    bot->CanStoreNewItem(NULL_BAG, NULL_SLOT, toolDest, tool->ItemId, 1) == EQUIP_ERR_OK)
+                {
+                    bot->ModifyMoney(-int32(tool->BuyPrice));
+                    bot->StoreNewItem(toolDest, tool->ItemId, true);
+                    sLog.outBasic("Silvermoon: bot %s bought a %s for %u copper (a tool its recipes need)", bot->GetName(), tool->Name1, tool->BuyPrice);
+                }
+                else
+                    toolMissing = true;
+            }
         if (toolMissing)
             continue;
+        // ...and the station: an anvil, forge or cooking fire in reach, or the recipe waits while the bot walks
+        // to the nearest one (in a city; in the field it just waits)
+        if (spell->RequiresSpellFocus && !SilvermoonNearestFocus(bot, spell->RequiresSpellFocus, 8.0f))
+        {
+            if (!wantFocus)
+                wantFocus = spell->RequiresSpellFocus;
+            continue;
+        }
 
         std::map<uint32, uint32> missing; // reagent -> count still needed
         bool hasReagents = false;
@@ -1923,6 +1981,17 @@ static bool SilvermoonCraftPass(Player* bot, bool allowBuying)
         bought = true;
         sLog.outBasic("Silvermoon: bot %s bought materials for %s on the auction house for %u copper (%s, budget %u)",
             bot->GetName(), proto->Name1, total, upgrade ? "gear for itself" : skillUp ? "skill-up" : forOthers ? "for another profession" : "to sell", budget);
+    }
+    // nothing made and a station missing: in a city, walk to the nearest anvil/forge/fire and craft there on
+    // the next pass, in 40 seconds
+    if (!crafted && wantFocus && inCapital && !bot->IsInCombat())
+    {
+        if (GameObject* station = SilvermoonNearestFocus(bot, wantFocus, 250.0f))
+        {
+            bot->GetMotionMaster()->MovePoint(0, station->GetPositionX(), station->GetPositionY(), station->GetPositionZ(), FORCED_MOVEMENT_RUN);
+            sRandomPlayerbotMgr.SetEventValue(bot->GetGUIDLow(), "silvermoon_craft", 1, 40);
+            sLog.outBasic("Silvermoon: bot %s walks to %s to craft (%u yards)", bot->GetName(), station->GetGOInfo()->name, uint32(bot->GetDistance(station)));
+        }
     }
     return bought;
 }
