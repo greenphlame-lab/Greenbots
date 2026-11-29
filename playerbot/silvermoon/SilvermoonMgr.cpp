@@ -2073,6 +2073,14 @@ void RandomPlayerbotMgr::SilvermoonUpdate(uint32 elapsed)
                             me->GetPlayerbotAI()->HasStrategy("silvermoon brain", BotState::BOT_STATE_NON_COMBAT) &&
                             !me->GetPlayerbotAI()->HasStrategy("rpg vendor", BotState::BOT_STATE_NON_COMBAT))
                             me->GetPlayerbotAI()->ChangeStrategy("+rpg vendor", BotState::BOT_STATE_NON_COMBAT);
+                        // 1.8.12 (S: "Kojimbo fully broken w money to repair but hasnt" - 37s on him, 14s to fix
+                        // everything): "can repair" needs the "rpg maintenance" strategy, which characters on Auto
+                        // lacked like "rpg vendor" above, so a character with the money counted as broke - it ground
+                        // green mobs for gold and a repair trip never repaired. Added the same way.
+                        if (me->GetPlayerbotAI() && !me->GetGroup() &&
+                            me->GetPlayerbotAI()->HasStrategy("silvermoon brain", BotState::BOT_STATE_NON_COMBAT) &&
+                            !me->GetPlayerbotAI()->HasStrategy("rpg maintenance", BotState::BOT_STATE_NON_COMBAT))
+                            me->GetPlayerbotAI()->ChangeStrategy("+rpg maintenance", BotState::BOT_STATE_NON_COMBAT);
                         // 1.8.1 (S: Mommy healed herself in a pull of 4 with "flee at 2 mobs" set, and no flee or
                         // lifesaver was ever logged for her): the survive step (flee rules, lifesavers, potion,
                         // rotation, walking past mobs) wasn't on her combat strategies - it's added when the AI
