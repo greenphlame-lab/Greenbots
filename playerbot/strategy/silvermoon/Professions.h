@@ -23,6 +23,7 @@ namespace ai
     bool SilvermoonProfessionGoal(Player* bot, PlayerbotAI* ai, SilvermoonScoredGoal& goal);
     // gather order for this purpose's skill: the gather goal is worth this factor (1 = none)
     float SilvermoonGatherOrderFactor(uint32 guid, uint32 skill);
+    void SilvermoonAutoToggled(uint32 guid);   // 1.8.13: switching Auto ends a Gather order
     // Gather order patrol route (S: "point to point across the entire zone, one big loop"): every
     // herb (or ore) spawn point in the bot's current zone that its skill can gather, ordered into one
     // loop by nearest neighbour from where the order started. Returns the next point and moves on;

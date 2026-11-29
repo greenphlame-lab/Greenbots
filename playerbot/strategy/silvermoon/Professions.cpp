@@ -1,6 +1,7 @@
 #include "playerbot/playerbot.h"
 #include "Professions.h"
 #include "playerbot/RandomPlayerbotMgr.h"
+#include "playerbot/PlayerbotMgr.h"
 #include "playerbot/PlayerbotAIConfig.h"
 #include "playerbot/TravelMgr.h"
 #include "playerbot/TravelNode.h"
@@ -56,7 +57,7 @@ namespace
         return nullptr;
     }
 
-    struct Orders { std::deque<uint32> learn; uint32 gather = 0; std::set<uint32> level; };
+    struct Orders { std::deque<uint32> learn; uint32 gather = 0; std::set<uint32> level; time_t gatherAt = 0; };
     std::mutex orderLock;
     std::unordered_map<uint32, Orders> orders;
 
@@ -171,7 +172,15 @@ bool ai::SilvermoonProfCommand(Player* bot, std::string const& param, std::strin
             return true;
         }
         o.gather = skill;
+        o.gatherAt = time(nullptr);
         reply = std::string("Gathering with ") + p->name + " until you stop me.";
+        // 1.8.13 (S: "clicking gather should auto enable Auto and start the pathing"): you're playing the
+        // character on Manual - Auto comes on, so the brain starts the route at once
+        if (!bot->GetPlayerbotAI() && bot->GetPlayerbotMgr())
+        {
+            bot->GetPlayerbotMgr()->HandlePlayerbotCommand("self", bot);
+            reply += " Auto is on.";
+        }
         return true;
     }
     if ((v == "level" || v == "unlevel") && n == 2)
@@ -556,6 +565,18 @@ float ai::SilvermoonGatherOrderFactor(uint32 guid, uint32 skill)
     if (it == orders.end() || !it->second.gather)
         return CatchUpSkillLocked(guid) == skill ? 20.0f : 1.0f;
     return it->second.gather == skill ? 20.0f : 1.0f;
+}
+
+// 1.8.13 (S: "when Auto is toggled, the gather order should auto cancel and have to be re-enabled"):
+// any switch of Auto ends a Gather order - except the switch the Gather click itself makes
+void ai::SilvermoonAutoToggled(uint32 guid)
+{
+    std::lock_guard<std::mutex> guard(orderLock);
+    auto it = orders.find(guid);
+    if (it == orders.end() || !it->second.gather || time(nullptr) - it->second.gatherAt < 30)
+        return;
+    it->second.gather = 0;
+    sLog.outBasic("Silvermoon: character %u switched Auto, its Gather order is cancelled", guid);
 }
 
 std::string ai::SilvermoonProfPanel(Player* bot)
