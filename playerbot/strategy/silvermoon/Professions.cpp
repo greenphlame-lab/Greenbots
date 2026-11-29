@@ -926,6 +926,18 @@ void ai::SilvermoonLevelPass(Player* bot)
     }
 }
 
+bool ai::SilvermoonBrainGoOrder(Player* bot, uint32 npcFlag, std::string const& what)
+{
+    std::lock_guard<std::mutex> guard(orderLock);
+    if (!bot || goOrders.count(bot->GetGUIDLow()))
+        return false;
+    GoOrder& order = goOrders[bot->GetGUIDLow()];
+    order.flag = npcFlag;
+    order.what = what;
+    order.at = time(nullptr);
+    return true;
+}
+
 void ai::SilvermoonAlchemyShoppingTrip(Player* bot)
 {
     const uint32 SKILL_ALCHEMY_ID = 171;

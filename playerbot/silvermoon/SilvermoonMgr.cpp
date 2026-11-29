@@ -1209,6 +1209,171 @@ bool SilvermoonBuyBag(Player* bot)
 // could afford a repair; the trip to a repair npc is where they got lost. A bot resting in a
 // town repairs at any friendly repair npc within 60 yards, paying the normal price (weapons
 // first, then the rest, as far as its money goes). Returns true when it repaired something.
+// AH traders (1.8.11, S: "flag a couple of bots who do resale buy or try to game the market, and monitor
+// their gold earned over time"). Two random bots, one per faction - every other bot keeps the "no buying
+// to resell" rule. At an auction house a trader buys listings priced at 60% or less of the item's median
+// buyout (3+ listings, other sellers'), with up to 40% of its money and at most 5 buys a visit, and posts
+// what it bought at 95% of the median (never under 110% of what it paid). It goes to the auction house
+// once an hour. Its gold is logged hourly (silvermoon_trader_gold) to see what flipping earns.
+static const std::set<uint32> g_silvermoonTraders = { 2165 /* Clumsyradish, Alliance */, 1940 /* Scattershot, Horde */ };
+static std::mutex g_traderLock;
+static std::map<uint32, std::map<uint32, uint32>> g_traderBought;   // guid -> item -> unit price paid
+
+bool SilvermoonTraderHolds(uint32 guid, uint32 itemId)
+{
+    if (!g_silvermoonTraders.count(guid))
+        return false;
+    std::lock_guard<std::mutex> guard(g_traderLock);
+    auto it = g_traderBought.find(guid);
+    return it != g_traderBought.end() && it->second.count(itemId) > 0;
+}
+
+static void SilvermoonTraderTick(Player* bot)
+{
+    uint32 guid = bot->GetGUIDLow();
+    if (!g_silvermoonTraders.count(guid) || !bot->IsAlive() || bot->IsInCombat() || bot->IsTaxiFlying() || !bot->GetPlayerbotAI())
+        return;
+    time_t now = time(nullptr);
+    static std::unordered_map<uint32, time_t> nextVisit, nextGold, nextTrade;
+    {
+        std::lock_guard<std::mutex> guard(g_traderLock);
+        if (now >= nextGold[guid])
+        {
+            nextGold[guid] = now + HOUR;
+            CharacterDatabase.Execute("CREATE TABLE IF NOT EXISTS silvermoon_trader_gold (guid INT UNSIGNED NOT NULL, ts INT UNSIGNED NOT NULL, money INT UNSIGNED NOT NULL, PRIMARY KEY (guid, ts))");
+            CharacterDatabase.PExecute("INSERT IGNORE INTO silvermoon_trader_gold (guid, ts, money) VALUES (%u, %u, %u)", guid, uint32(now), bot->GetMoney());
+            sLog.outBasic("Silvermoon: trader %s has %u copper", bot->GetName(), bot->GetMoney());
+        }
+    }
+    // an auctioneer in reach?
+    Creature* auctioneer = nullptr;
+    for (ObjectGuid const& g : bot->GetPlayerbotAI()->GetAiObjectContext()->GetValue<std::list<ObjectGuid>>("nearest npcs")->Get())
+        if (Creature* c = bot->GetMap()->GetCreature(g))
+            if (c->IsAlive() && c->HasFlag(UNIT_NPC_FLAGS, UNIT_NPC_FLAG_AUCTIONEER) && bot->GetDistance(c) < 15.0f)
+                auctioneer = c;
+    if (!auctioneer)
+    {
+        std::lock_guard<std::mutex> guard(g_traderLock);
+        if (now >= nextVisit[guid])
+        {
+            nextVisit[guid] = now + HOUR;
+            if (ai::SilvermoonBrainGoOrder(bot, UNIT_NPC_FLAG_AUCTIONEER, "the auction house (trading)"))
+                sLog.outBasic("Silvermoon: trader %s heads to the auction house", bot->GetName());
+        }
+        return;
+    }
+    {
+        std::lock_guard<std::mutex> guard(g_traderLock);
+        if (now < nextTrade[guid])
+            return;
+        nextTrade[guid] = now + 10 * MINUTE;
+    }
+    AuctionHouseEntry const* houseEntry = bot->GetSession()->GetCheckedAuctionHouseForAuctioneer(auctioneer->GetObjectGuid());
+    AuctionHouseObject* house = houseEntry ? sAuctionMgr.GetAuctionsMap(houseEntry) : nullptr;
+    if (!house)
+        return;
+    // per-unit buyouts by item (other sellers)
+    std::map<uint32, std::vector<std::pair<uint32, AuctionEntry*>>> byItem;
+    for (auto const& entry : house->GetAuctions())
+    {
+        AuctionEntry* a = entry.second;
+        if (a && a->buyout && a->itemCount && a->owner != guid)
+            byItem[a->itemTemplate].push_back({ a->buyout / a->itemCount, a });
+    }
+    std::map<uint32, uint32> median;
+    for (auto& entry : byItem)
+    {
+        if (entry.second.size() < 3)
+            continue;
+        std::vector<uint32> prices;
+        for (auto const& p : entry.second)
+            prices.push_back(p.first);
+        std::sort(prices.begin(), prices.end());
+        median[entry.first] = prices[prices.size() / 2];
+    }
+    // buy: only real bargains (60% of the median or less), and never vendor fodder
+    uint32 budget = bot->GetMoney() * 40 / 100, spent = 0, buys = 0;
+    for (auto& entry : byItem)
+    {
+        uint32 item = entry.first;
+        if (buys >= 5 || !median.count(item))
+            continue;
+        ItemPrototype const* proto = sObjectMgr.GetItemPrototype(item);
+        if (!proto || proto->Bonding == BIND_WHEN_PICKED_UP || proto->Class == ITEM_CLASS_QUEST)
+            continue;
+        for (auto const& offer : entry.second)
+        {
+            uint32 unit = offer.first;
+            AuctionEntry* a = offer.second;
+            if (unit * 10 > median[item] * 6 || unit <= proto->SellPrice)
+                continue;
+            if (spent + a->buyout > budget)
+                continue;
+            ItemPosCountVec dest;
+            if (bot->CanStoreNewItem(NULL_BAG, NULL_SLOT, dest, item, a->itemCount) != EQUIP_ERR_OK)
+                continue;
+            uint32 cost = a->buyout, count = a->itemCount;
+            a->UpdateBid(a->buyout, bot);   // bought out; the entry is gone afterwards
+            spent += cost;
+            ++buys;
+            {
+                std::lock_guard<std::mutex> guard(g_traderLock);
+                uint32& paid = g_traderBought[guid][item];
+                paid = std::max(paid, cost / std::max(1u, count));
+            }
+            sLog.outBasic("Silvermoon: trader %s bought %u x %s for %u copper (median %u each)", bot->GetName(), count, proto->Name1, cost, median[item]);
+            break;   // one lot per item per visit
+        }
+    }
+    // post what it holds from earlier buys
+    std::map<uint32, uint32> holding;
+    {
+        std::lock_guard<std::mutex> guard(g_traderLock);
+        holding = g_traderBought[guid];
+    }
+    std::vector<ObjectGuid> toPost;
+    for (uint8 slot = INVENTORY_SLOT_ITEM_START; slot < INVENTORY_SLOT_ITEM_END; ++slot)
+        if (Item* it = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, slot))
+            if (holding.count(it->GetEntry()))
+                toPost.push_back(it->GetObjectGuid());
+    for (uint8 b = INVENTORY_SLOT_BAG_START; b < INVENTORY_SLOT_BAG_END; ++b)
+        if (Bag* bag = (Bag*)bot->GetItemByPos(INVENTORY_SLOT_BAG_0, b))
+            for (uint32 j = 0; j < bag->GetBagSize(); ++j)
+                if (Item* it = bag->GetItemByPos(j))
+                    if (holding.count(it->GetEntry()))
+                        toPost.push_back(it->GetObjectGuid());
+    for (ObjectGuid const& itemGuid : toPost)
+    {
+        Item* it = bot->GetItemByGuid(itemGuid);
+        if (!it)
+            continue;
+        uint32 item = it->GetEntry();
+        uint32 unit = median.count(item) ? median[item] * 95 / 100 : holding[item] * 13 / 10;
+        unit = std::max(unit, holding[item] * 11 / 10);
+        uint32 count = it->GetCount();
+        uint32 price = unit * count;
+        if (!price)
+            continue;
+        std::string name = it->GetProto()->Name1;
+        WorldPacket packet;
+        packet << auctioneer->GetObjectGuid();
+        packet << itemGuid;
+        packet << uint32(uint64(price) * 95 / 100);
+        packet << price;
+        packet << uint32(8 * HOUR / MINUTE);
+        bot->GetSession()->HandleAuctionSellItem(packet);
+        if (!bot->GetItemByGuid(itemGuid))
+            sLog.outBasic("Silvermoon: trader %s listed %u x %s for %u copper", bot->GetName(), count, name.c_str(), price);
+    }
+    // forget items it no longer holds
+    {
+        std::lock_guard<std::mutex> guard(g_traderLock);
+        auto& held = g_traderBought[guid];
+        for (auto it = held.begin(); it != held.end();)
+            it = bot->HasItemCount(it->first, 1) ? std::next(it) : held.erase(it);
+    }
+}
+
 bool SilvermoonRepairNearby(Player* bot)
 {
     bool damaged = false;
@@ -3701,6 +3866,7 @@ void RandomPlayerbotMgr::SilvermoonFastProcessBot(Player* player, PlayerbotAI* a
     SilvermoonRoguePoisons(player);     // 1.8.1: rogues learn, make and carry poisons
     SilvermoonBagVendorTrip(player);    // 1.8.3: your always-online alts' "vendor when N slots free"
     SilvermoonQueueHandIn(player);      // 1.8.8: queued quest done and its ender in reach - hand it in
+    SilvermoonTraderTick(player);       // 1.8.11: the two AH traders flip bargains; gold logged hourly
     if (!GetEventValue(bot, "silvermoon_dungeon"))
         SilvermoonAlchemyShoppingTrip(player);   // 1.8.11: alchemists well behind shop for herbs
     // crafting in the field (1.8.4, S: "give me something measurable" - craft skills barely moved: Alchemy

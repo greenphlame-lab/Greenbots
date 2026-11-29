@@ -50,6 +50,8 @@ namespace ai
     // goes to the auction house now and then; resting in the city there, its craft pass buys cheap
     // herbs and the vials and brews
     void SilvermoonAlchemyShoppingTrip(Player* bot);
+    // a brain-planned Go to trip (no your-order kind) to the nearest NPC with this flag; false when one is on
+    bool SilvermoonBrainGoOrder(Player* bot, uint32 npcFlag, std::string const& what);
 
     // "Go to" (S): send your character to the nearest friendly inn(keeper), flight master, auction
     // house, bank or vendor on its continent - ahead of everything else until it gets there.

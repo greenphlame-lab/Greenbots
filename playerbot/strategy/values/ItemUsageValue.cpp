@@ -134,8 +134,17 @@ static bool SilvermoonKeepForRepair(Player* bot, ItemPrototype const* proto, Ite
     return proto->Quality == op->Quality && proto->ItemLevel > op->ItemLevel;
 }
 
+bool SilvermoonTraderHolds(uint32 guid, uint32 itemId);   // SilvermoonMgr.cpp (1.8.11 AH traders)
+
 ItemUsage ItemUsageValue::Calculate()
 {
+    // 1.8.11 (S: "flag a couple of bots who do resale buy"): what a trader bot bought to flip waits for
+    // its own repost - never vendored or auctioned the normal way
+    {
+        ItemQualifier tq(qualifier, false);
+        if (SilvermoonTraderHolds(bot->GetGUIDLow(), tq.GetId()))
+            return ItemUsage::ITEM_USAGE_KEEP;
+    }
     ItemUsage usage = CalculateStock();
     if (usage == ItemUsage::ITEM_USAGE_VENDOR || usage == ItemUsage::ITEM_USAGE_AH || usage == ItemUsage::ITEM_USAGE_BROKEN_AH ||
         usage == ItemUsage::ITEM_USAGE_DISENCHANT || usage == ItemUsage::ITEM_USAGE_BANK || usage == ItemUsage::ITEM_USAGE_NONE)
