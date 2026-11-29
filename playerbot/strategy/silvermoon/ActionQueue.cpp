@@ -208,7 +208,9 @@ bool ai::SilvermoonQueueCommand(Player* bot, std::string const& param, std::stri
                 Quest const* q = qp.get();
                 if (!q || (!text.empty() && Lower(q->GetTitle()).find(text) == std::string::npos))
                     continue;
-                bool inLog = bot->GetQuestStatus(id) == QUEST_STATUS_INCOMPLETE || bot->GetQuestStatus(id) == QUEST_STATUS_COMPLETE;
+                // (1.8.11, S: Road to Salvation and Simple Subterfugin' still listed after hand-in: a handed-in
+                // quest keeps the "complete" status, with the rewarded flag set)
+                bool inLog = !bot->GetQuestRewardStatus(id) && (bot->GetQuestStatus(id) == QUEST_STATUS_INCOMPLETE || bot->GetQuestStatus(id) == QUEST_STATUS_COMPLETE);
                 if (!inLog && (bot->GetQuestRewardStatus(id) || !bot->CanTakeQuest(q, false) || !here.count(id)))
                     continue;           // takeable, and given on this continent (or already in the log)
                 if (!inLog && q->GetQuestLevel() > 0 && (int32(q->GetQuestLevel()) > level + 4 || int32(q->GetQuestLevel()) < level - 10))
