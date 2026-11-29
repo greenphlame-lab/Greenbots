@@ -1,5 +1,6 @@
 #include "playerbot/playerbot.h"
 #include "Mercenary.h"
+#include "playerbot/AiFactory.h"
 #include "playerbot/RandomPlayerbotMgr.h"
 #include "playerbot/PlayerbotSecurity.h"
 #include "Chat/Chat.h"
@@ -82,7 +83,20 @@ namespace
     {
         if (!bot)
             return "";
-        return PlayerbotAI::IsTank(bot, false) ? "Tank" : PlayerbotAI::IsHeal(bot, false) ? "Healer" : "DPS";
+        // 1.8.17 (S: "why is there only DPS in the hire list"): the role checks look at group strategies a bot
+        // only has in a group - out of one, everyone read as DPS. The talent tree with the most points says it:
+        // protection warriors and paladins and feral druids tank; holy/discipline priests, holy paladins,
+        // restoration druids and shamans heal
+        int tab = AiFactory::GetPlayerSpecTab(bot);
+        switch (bot->getClass())
+        {
+            case CLASS_WARRIOR: return tab == 2 ? "Tank" : "DPS";
+            case CLASS_PALADIN: return tab == 1 ? "Tank" : tab == 0 ? "Healer" : "DPS";
+            case CLASS_DRUID:   return tab == 1 ? "Tank" : tab == 2 ? "Healer" : "DPS";
+            case CLASS_PRIEST:  return tab == 2 ? "DPS" : "Healer";
+            case CLASS_SHAMAN:  return tab == 2 ? "Healer" : "DPS";
+            default:            return "DPS";
+        }
     }
 
     void SendLeave(Player* bot)
@@ -126,6 +140,21 @@ bool ai::SilvermoonMercCommand(Player* master, std::string const& param, std::st
             found.push_back({ d, bot });
         }
         std::sort(found.begin(), found.end(), [](auto const& a, auto const& b) { return a.first < b.first; });
+        // 1.8.17 (S: "show a few from each category"): the 3 nearest of each role - tanks, healers, then DPS
+        {
+            std::vector<std::pair<float, Player*>> picked;
+            for (char const* want : { "Tank", "Healer", "DPS" })
+            {
+                uint32 n = 0;
+                for (auto const& f : found)
+                    if (n < 3 && Role(f.second) == want)
+                    {
+                        picked.push_back(f);
+                        ++n;
+                    }
+            }
+            found = picked;
+        }
         std::string msg = "SMMERC\tL;";
         bool first = true;
         for (size_t i = 0; i < found.size() && i < 12; ++i)
