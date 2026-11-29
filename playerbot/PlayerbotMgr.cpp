@@ -1561,7 +1561,8 @@ std::list<std::string> PlayerbotHolder::HandleSelf(Player* master, const std::st
         // the 10-second panel pass; they're set up now, and the first goal search runs at once
         if (PlayerbotAI* selfAi = master->GetPlayerbotAI())
         {
-            SilvermoonSetAuto(master->GetGUIDLow(), true);
+            // (1.8.16: not SilvermoonSetAuto here - Gather and Push call this while holding their order and queue
+            // locks, and SetAuto takes those locks again: the server froze. The 10-second panel pass sets it.)
             selfAi->ChangeStrategy("+travel,+rpg,+grind,+silvermoon brain,+rpg vendor,+rpg maintenance,+tfish", BotState::BOT_STATE_NON_COMBAT);
             selfAi->ChangeStrategy("+silvermoon survive", BotState::BOT_STATE_COMBAT);
             selfAi->GetAiObjectContext()->GetValue<int>("manual int", "silvermoon goal retry at")->Set(0);
