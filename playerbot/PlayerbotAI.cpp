@@ -6797,6 +6797,10 @@ bool PlayerbotAI::AllowActive(ActivityType activityType)
 
 bool PlayerbotAI::AllowActivity(ActivityType activityType, bool checkNow)
 {
+    // Silvermoon 1.8.14 (Mommy still logged "travel allowed 0" on 1.8.13): the answer is cached for 5 seconds and
+    // starts out "no" whenever the AI is (re)made - your characters skip the cache and are always allowed
+    if (ai::SilvermoonIsOwn(bot) || !sRandomPlayerbotMgr.IsRandomBot(bot))
+        return true;
     if (!allowActiveCheckTimer[activityType])
         allowActiveCheckTimer[activityType] = time(NULL);
 
