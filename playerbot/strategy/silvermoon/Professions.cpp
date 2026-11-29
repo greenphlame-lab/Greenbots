@@ -1424,9 +1424,8 @@ bool ai::SilvermoonGoGoal(Player* bot, SilvermoonScoredGoal& goal)
         if (order.flag & UNIT_NPC_FLAG_AUCTIONEER)
         {
             bai->DoSpecificAction("ah", Event("silvermoon go", "vendor"), true);
-            // 1.8.11: an Alchemy shopping trip - the town craft pass (buys herbs and vials, brews) runs now
-            if (order.what.find("Alchemy") != std::string::npos)
-                sRandomPlayerbotMgr.SetEventValue(bot->GetGUIDLow(), "silvermoon_craft", 0, 0);
+            // (1.8.11: an Alchemy shopping trip - the town craft pass, which buys herbs and vials and brews,
+            // runs within 15 minutes while it rests in the city)
         }
         else
             bai->DoSpecificAction("sell", Event("silvermoon go", "legacy all"), true);
