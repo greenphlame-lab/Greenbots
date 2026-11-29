@@ -908,19 +908,19 @@ void ai::SilvermoonLevelPass(Player* bot)
         }
         if (!itemId)
             continue;
-        int32 made = spell->CalculateSimpleValue(EFFECT_INDEX_0);
-        uint32 count = uint32(std::max(1, std::min(made, 20)));
-        ItemPosCountVec dest;
-        if (bot->CanStoreNewItem(NULL_BAG, NULL_SLOT, dest, itemId, count) != EQUIP_ERR_OK)
-            continue;
-        for (uint8 i = 0; i < MAX_SPELL_REAGENTS; ++i)
-            if (spell->Reagent[i] > 0 && spell->ReagentCount[i])
-                bot->DestroyItemCount(uint32(spell->Reagent[i]), spell->ReagentCount[i], true);
-        bot->StoreNewItem(dest, itemId, true, Item::GenerateItemRandomPropertyId(itemId));
-        bot->UpdateCraftSkill(spellId);
-        ++crafted;
+        // 1.8.12 (S: "used everything in inventory and got skill ups without being near fire, improperly fast,
+        // without visible craft animation"): a real cast now - its cast time and animation, and the fire,
+        // anvil or forge it needs (no fire in reach: the cast fails and nothing is made). One cast per check.
+        if (bot->IsNonMeleeSpellCasted(false) || bot->IsMoving())
+        {
+            crafted = 60;
+            break;
+        }
+        bot->GetPlayerbotAI()->HandleCommand(CHAT_MSG_WHISPER, "castnc " + std::to_string(spellId) + " 1", *bot);
         if (ItemPrototype const* proto = sObjectMgr.GetItemPrototype(itemId))
-            sLog.outBasic("Silvermoon: %s crafted %s to level a profession", bot->GetName(), proto->Name1);
+            sLog.outBasic("Silvermoon: %s casts %s to level a profession", bot->GetName(), proto->Name1);
+        crafted = 60;                // stop here: the next craft starts on a later check
+        break;
     }
     if (crafted == craftedBefore || crafted >= 60)
         break;                       // nothing more it can make right now
