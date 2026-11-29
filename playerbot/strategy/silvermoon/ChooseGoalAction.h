@@ -27,6 +27,7 @@ namespace ai
     // True when the bot has delivered mail with items or money from a real player (not a bot or
     // the auction house): the brain then goes to a mailbox without waiting.
     bool SilvermoonHasPlayerMail(Player* bot);
+    bool SilvermoonGoalIsFight(Player* bot);   // 1.8.17: your character's current goal is grinding or a kill/loot objective
 
     // Leaves a destination out of this bot's goal lists for a while (Phase 2a stuck give-up).
     void SilvermoonSkipDestination(uint32 guid, TravelDestination* destination, time_t seconds);

@@ -233,6 +233,24 @@ namespace
     }
 }
 
+// 1.8.17 (S: "Chino still stealthing during trips to hand in quests or pick up a flight path"): the rogue's
+// stealth check only saw an active trip; between legs (a trip just ended or cut) it stealthed for any mob
+// nearby. Your characters stealth only when their current goal is a fight (grinding or a kill/loot
+// objective), not on an errand, a Go to trip or a straight walk.
+bool ai::SilvermoonGoalIsFight(Player* bot)
+{
+    PlayerbotAI* ai = bot ? bot->GetPlayerbotAI() : nullptr;
+    if (!ai)
+        return true;
+    if (SilvermoonGoActive(bot))
+        return false;
+    int kind = ai->GetAiObjectContext()->GetValue<int>("manual int", "silvermoon goal kind")->Get();
+    if (!kind)
+        return true;                                   // no brain goal yet: leave it to the usual checks
+    GoalKind k = GoalKind(kind - 1);
+    return k == GoalKind::Grind || k == GoalKind::QuestObjective;
+}
+
 bool ai::SilvermoonHasPlayerMail(Player* bot)
 {
     time_t now = time(nullptr);

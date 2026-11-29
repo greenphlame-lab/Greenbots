@@ -93,6 +93,8 @@ namespace ai
     };
 
     float SilvermoonGatherOrderFactor(uint32 guid, uint32 skill);   // Professions.cpp
+    bool SilvermoonGoalIsFight(Player* bot);                         // ChooseGoalAction.cpp (1.8.17)
+    bool SilvermoonIsOwn(Player* bot);
     // 1.8.14 (S: "Chino still occasionally stealthing while gather pathing for no reason"): between gather stops
     // there's no trip for a moment, and a mob nearby (its grind target) made it stealth. On a Gather order
     // (mining, herbs, skinning, fishing) a rogue doesn't stealth unless something attacks it.
@@ -117,6 +119,8 @@ namespace ai
                 {
                     if (SilvermoonGathering(bot))
                         return true;                       // 1.8.14: gathering - off it comes
+                    if (SilvermoonIsOwn(bot) && !SilvermoonGoalIsFight(bot))
+                        return true;                       // 1.8.17: on an errand - off it comes
                     // 1.8.7: on a trip, stealth comes off so it travels at full speed
                     {
                         TravelTarget* trip = AI_VALUE(TravelTarget*, "travel target");
@@ -171,6 +175,8 @@ namespace ai
             {
                 if (SilvermoonGathering(bot) && !AI_VALUE(bool, "has attackers"))
                     return false;                  // 1.8.14: on a Gather order
+                if (SilvermoonIsOwn(bot) && !SilvermoonGoalIsFight(bot) && !AI_VALUE(bool, "has attackers"))
+                    return false;                  // 1.8.17: an errand (hand-in, flight path, vendor...)
                 TravelTarget* trip = AI_VALUE(TravelTarget*, "travel target");
                 if (trip->IsActive() && trip->GetStatus() != TravelStatus::TRAVEL_STATUS_WORK)
                     return false;
