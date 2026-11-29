@@ -22,6 +22,7 @@
 #include <algorithm>
 #include <mutex>
 #include <map>
+#include <array>
 #include <cmath>
 #include "Database/DatabaseEnv.h"
 #include <unordered_map>
@@ -1421,6 +1422,103 @@ bool ChooseGoalAction::Execute(Event& event)
                         SET_AI_VALUE2(int, "manual int", "silvermoon goal kind", int(g.kind) + 1);
                         return true;
                     }
+                }
+                // 1.8.13 (S: "create pathfinding for the Defias Brotherhood messenger who pats from Moonbrook to the
+                // quarry"): a quest item only one or two wandering mobs drop - the travel map has no place for them.
+                // Walk to the mob itself when its grid is loaded, else along its patrol route (its waypoints, a new
+                // one every 2 minutes) until it shows up; the fighting is the usual.
+                if (qs == QUEST_STATUS_INCOMPLETE)
+                {
+                    struct Rare { uint32 entry, dbguid, map; std::vector<std::array<float, 3>> route; std::string name; };
+                    static std::mutex rareLock;
+                    static std::map<uint32, std::vector<Rare>> rareCache;     // quest -> rare droppers
+                    std::vector<Rare> rares;
+                    {
+                        std::lock_guard<std::mutex> guard(rareLock);
+                        auto it = rareCache.find(qId);
+                        if (it == rareCache.end())
+                        {
+                            std::vector<Rare>& out = rareCache[qId];
+                            Quest const* quest = sObjectMgr.GetQuestTemplate(qId);
+                            for (int i = 0; quest && i < QUEST_ITEM_OBJECTIVES_COUNT; ++i)
+                            {
+                                if (!quest->ReqItemId[i])
+                                    continue;
+                                // droppers with at most 2 spawns in the world
+                                if (auto r = WorldDatabase.PQuery("SELECT t.entry, t.Name, MIN(c.guid), MIN(c.map), MIN(c.position_x), MIN(c.position_y), MIN(c.position_z), COUNT(*) "
+                                    "FROM creature_loot_template l JOIN creature_template t ON t.LootId = l.entry JOIN creature c ON c.id = t.entry "
+                                    "WHERE l.item = %u GROUP BY t.entry HAVING COUNT(*) <= 2", quest->ReqItemId[i]))
+                                {
+                                    do
+                                    {
+                                        Field* f = r->Fetch();
+                                        Rare rare{ f[0].GetUInt32(), f[2].GetUInt32(), f[3].GetUInt32(), {}, f[1].GetCppString() };
+                                        rare.route.push_back({ f[4].GetFloat(), f[5].GetFloat(), f[6].GetFloat() });
+                                        if (auto w = WorldDatabase.PQuery("SELECT PositionX, PositionY, PositionZ FROM creature_movement WHERE Id = %u ORDER BY Point", rare.dbguid))
+                                        {
+                                            uint32 n = 0;
+                                            do
+                                            {
+                                                Field* wf = w->Fetch();
+                                                if (n++ % 8 == 0)          // every 8th point is plenty
+                                                    rare.route.push_back({ wf[0].GetFloat(), wf[1].GetFloat(), wf[2].GetFloat() });
+                                            } while (w->NextRow());
+                                        }
+                                        out.push_back(rare);
+                                    } while (r->NextRow());
+                                }
+                            }
+                            it = rareCache.find(qId);
+                        }
+                        rares = it->second;
+                    }
+                    bool hunting = false;
+                    for (Rare const& rare : rares)
+                    {
+                        if (rare.map != bot->GetMapId() || rare.route.empty())
+                            continue;
+                        hunting = true;
+                        WorldPosition where;
+                        std::string how;
+                        Creature* mob = bot->GetMap()->GetCreature(rare.dbguid);
+                        if (mob && mob->IsAlive())
+                        {
+                            where = WorldPosition(mob);
+                            how = "where it is now";
+                        }
+                        else
+                        {
+                            size_t at = size_t(time(nullptr) / (2 * MINUTE)) % rare.route.size();
+                            where = WorldPosition(rare.map, rare.route[at][0], rare.route[at][1], rare.route[at][2]);
+                            how = "its patrol route, stop " + std::to_string(at + 1) + "/" + std::to_string(rare.route.size());
+                        }
+                        float dist = where.fDist(WorldPosition(bot));
+                        directWhy = "hunting " + rare.name + " (" + how + ", " + std::to_string(uint32(dist)) + " yards)";
+                        if (dist < 15.0f)
+                            break;                                     // there: the fighting takes over
+                        travelTarget->SetStatus(TravelStatus::TRAVEL_STATUS_NONE);
+                        TemporaryTravelDestination* spot = new TemporaryTravelDestination(where);
+                        TravelTarget newTarget = TravelTarget(ai);
+                        newTarget.SetRelevance(AI_VALUE2(int, "manual int", "future travel relevance"));
+                        newTarget.SetTarget(spot, spot->GetPosition());
+                        Player* requester = event.getOwner() ? event.getOwner() : (GetMaster() ? GetMaster() : bot);
+                        travelTarget->SetConditions({});
+                        SET_AI_VALUE2(std::string, "manual string", "future travel condition", "");
+                        setNewTarget(requester, &newTarget, travelTarget);
+                        travelTarget->SetExpireIn(uint32(std::max(3.0f * MINUTE, dist / 5.0f + MINUTE) * IN_MILLISECONDS));
+                        travelTarget->SetForced(true);
+                        SilvermoonScoredGoal g;
+                        g.destination = spot;
+                        g.position = spot->GetPosition();
+                        g.kind = GoalKind::QuestObjective;
+                        g.score.score = 1.0f;
+                        g.score.reason = "queue: " + directWhy;
+                        SilvermoonLogDecision(bot, g, nullptr, nullptr);
+                        SET_AI_VALUE2(int, "manual int", "silvermoon goal kind", int(g.kind) + 1);
+                        return true;
+                    }
+                    if (hunting)
+                        return false;                                  // at the mob's spot or route: stay on it
                 }
                 // nothing to walk to: say so (once a minute) instead of waiting silently
                 static std::mutex noFitLock;
