@@ -4108,6 +4108,52 @@ void RandomPlayerbotMgr::SilvermoonFastProcessBot(Player* player, PlayerbotAI* a
             SilvermoonRepairNearby(player);
         }
     }
+    // mail in passing (1.8.13, S: "how have we not ironed out mailbox logic"): 183 characters had returned
+    // auctions or sale money waiting, and a letter is only taken standing at a mailbox - which bots seldom
+    // chose to walk to. Any bot with such mail that comes within 40 yards of a mailbox (every auction house
+    // has one nearby) walks over and takes it. Checked once a minute.
+    {
+        static std::mutex mailLock;
+        static std::unordered_map<uint32, time_t> mailAt;
+        bool due = false;
+        {
+            std::lock_guard<std::mutex> guard(mailLock);
+            time_t& at = mailAt[bot];
+            if (time(nullptr) >= at)
+            {
+                at = time(nullptr) + MINUTE;
+                due = true;
+            }
+        }
+        if (due && ai && player->IsAlive() && !player->IsInCombat() && !player->IsTaxiFlying() && player->GetMailSize() &&
+            !GetEventValue(bot, "silvermoon_dungeon") && ai::SilvermoonHasPlayerMail(player))
+        {
+            GameObject* box = nullptr;
+            float best = 40.0f;
+            for (ObjectGuid const& g : ai->GetAiObjectContext()->GetValue<std::list<ObjectGuid>>("nearest game objects no los")->Get())
+                if (GameObject* go = ai->GetGameObject(g))
+                    if (go->GetGoType() == GAMEOBJECT_TYPE_MAILBOX && player->GetDistance(go) < best)
+                    {
+                        box = go;
+                        best = player->GetDistance(go);
+                    }
+            if (box)
+            {
+                if (best > INTERACTION_DISTANCE - 1.0f)
+                {
+                    player->GetMotionMaster()->MovePoint(0, box->GetPositionX(), box->GetPositionY(), box->GetPositionZ(), FORCED_MOVEMENT_RUN);
+                    std::lock_guard<std::mutex> guard(mailLock);
+                    mailAt[bot] = time(nullptr) + 8;          // check again once it's there
+                }
+                else
+                {
+                    uint32 before = player->GetMailSize();
+                    ai->DoSpecificAction("mail", Event("rpg action", "take"), true);
+                    sLog.outBasic("Silvermoon: %s took its mail at a mailbox in passing (%u letters, %u left)", player->GetName(), before, uint32(player->GetMailSize()));
+                }
+            }
+        }
+    }
     // duels (1.8.3, S: "bots dueling endlessly ... shouldn't go on forever"): a bots-only duel that's run 3
     // minutes ends with no winner (two healers, or two bots that can't hurt each other). Duels with a real
     // player are left alone.

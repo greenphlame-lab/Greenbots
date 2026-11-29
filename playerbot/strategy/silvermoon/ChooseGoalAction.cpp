@@ -242,6 +242,10 @@ bool ai::SilvermoonHasPlayerMail(Player* bot)
             continue;
         if (mail->messageType == MAIL_NORMAL && mail->sender && !sRandomPlayerbotMgr.IsRandomBot(uint32(mail->sender)))
             return true;
+        // 1.8.13 (S: "how have we not ironed out mailbox logic"): returned auctions and sale money count the
+        // same - a trip to the mailbox is worth making for them, not a chore that never wins
+        if (mail->stationery == MAIL_STATIONERY_AUCTION && now - mail->deliver_time > 10 * MINUTE)
+            return true;
     }
     return false;
 }
