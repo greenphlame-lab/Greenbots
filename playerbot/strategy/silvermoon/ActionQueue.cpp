@@ -690,6 +690,26 @@ int ai::SilvermoonQueueStep(Player* bot, uint8_t& kind, uint32_t& id)
                         uint32 next = quest->GetNextQuestInChain();
                         if (!next && quest->GetNextQuestId() > 0)
                             next = uint32(quest->GetNextQuestId());
+                        // 1.8.16 (S: "push not working fully - she completed part of The Defias Brotherhood but not
+                        // all"): many chains only link backwards - the next part names this one as its previous
+                        // quest (The Defias Brotherhood 142 -> 155) - so the chain "ended" there. The quest that
+                        // follows this one and this character can take comes next.
+                        if (!next)
+                        {
+                            static std::once_flag once;
+                            static std::unordered_multimap<uint32, uint32> after;      // quest -> quests requiring it
+                            std::call_once(once, []()
+                            {
+                                for (auto const& [qid, qp] : sObjectMgr.GetQuestTemplates())
+                                    if (qp && qp->GetPrevQuestId() > 0)
+                                        after.insert({ uint32(qp->GetPrevQuestId()), qid });
+                            });
+                            auto range = after.equal_range(s.a);
+                            for (auto it = range.first; it != range.second && !next; ++it)
+                                if (Quest const* cand = sObjectMgr.GetQuestTemplate(it->second))
+                                    if (ForMe(bot, cand) && !bot->GetQuestRewardStatus(it->second))
+                                        next = it->second;
+                        }
                         Quest const* nq = next ? sObjectMgr.GetQuestTemplate(next) : nullptr;
                         if (nq && !bot->GetQuestRewardStatus(next))
                         {
