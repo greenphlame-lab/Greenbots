@@ -1438,6 +1438,27 @@ void PlayerbotAI::UpdateAIInternal(uint32 elapsed, bool minimal)
 
     aiTick++;
 
+    // Silvermoon 1.8.17 (S: "Chino is hitting a node, then not getting a skill-up or only partially mining it,
+    // not fully looting"): with you logged in, a node's loot opens on your client, which can close it before the
+    // 10-second pass took the items - the vein then stayed half-looted. Your character now takes a node's or
+    // chest's loot on its very next AI update while it's open, so the vein can be mined again (copper veins
+    // take 2-4 swings).
+    if (IsRealPlayer() && bot->GetLootGuid().IsGameObject() && ai::SilvermoonIsOwn(bot))
+        if (Loot* loot = sLootMgr.GetLoot(bot))
+        {
+            WorldPacket money(CMSG_LOOT_MONEY, 0);
+            bot->GetSession()->HandleLootMoneyOpcode(money);
+            for (uint8 slot = 0; slot < 16; ++slot)
+            {
+                LootItem* item = loot->GetLootItemInSlot(slot);
+                if (!item || item->isBlocked || item->GetSlotTypeForSharedLoot(bot, loot) == MAX_LOOT_SLOT_TYPE)
+                    continue;
+                WorldPacket take(CMSG_AUTOSTORE_LOOT_ITEM, 1);
+                take << slot;
+                bot->GetSession()->HandleAutostoreLootItemOpcode(take);
+            }
+        }
+
     // Silvermoon (S: "I log into a character and it's below ground, then suddenly dead in the
     // graveyard" - Mommy fell to z -528 a minute after the 8:13 AM restart, before the ground under
     // her had loaded): every 2 seconds, a bot that dropped more than 10 yards since the last check
