@@ -24,7 +24,8 @@ namespace ai
     // gather order for this purpose's skill: the gather goal is worth this factor (1 = none)
     float SilvermoonGatherOrderFactor(uint32 guid, uint32 skill);
     void SilvermoonAutoToggled(uint32 guid);
-    void SilvermoonSetLevelOrder(uint32 guid, uint32 skill);   // 1.8.14: master crafters' standing order   // 1.8.13: switching Auto ends a Gather order
+    void SilvermoonSetLevelOrder(uint32 guid, uint32 skill);
+    uint32 SilvermoonNodeGuard(Player* bot, float x, float y, float z);   // 1.8.14: mob-den weight around a node   // 1.8.14: master crafters' standing order   // 1.8.13: switching Auto ends a Gather order
     // Gather order patrol route (S: "point to point across the entire zone, one big loop"): every
     // herb (or ore) spawn point in the bot's current zone that its skill can gather, ordered into one
     // loop by nearest neighbour from where the order started. Returns the next point and moves on;

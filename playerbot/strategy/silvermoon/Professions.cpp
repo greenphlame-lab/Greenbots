@@ -453,7 +453,7 @@ namespace
                 for (MobSpawn const& m : cell->second)
                 {
                     float dx = m.x - x, dy = m.y - y;
-                    if (dx * dx + dy * dy > 25.0f * 25.0f || std::fabs(m.z - z) > 12.0f || m.maxLevel <= grey)
+                    if (dx * dx + dy * dy > 35.0f * 35.0f || std::fabs(m.z - z) > 15.0f || m.maxLevel <= grey)   // (1.8.14: was 25/12)
                         continue;
                     FactionTemplateEntry const* ft = sFactionTemplateStore.LookupEntry(m.faction);
                     if (!ft || !ft->IsHostileTo(*mine))
@@ -463,6 +463,11 @@ namespace
             }
         return weight;
     }
+}
+
+uint32 ai::SilvermoonNodeGuard(Player* bot, float x, float y, float z)
+{
+    return GuardedBy(bot, x, y, z);
 }
 
 bool ai::SilvermoonGatherRouteNext(Player* bot, WorldPosition& next, uint32& index, uint32& total)
