@@ -101,6 +101,7 @@ using namespace MaNGOS;
 #include "playerbot/strategy/silvermoon/Policies.h"
 #include "playerbot/strategy/silvermoon/Professions.h"
 #include "playerbot/strategy/silvermoon/ActionQueue.h"
+bool SilvermoonSoldByVendor(uint32 itemId); // ItemUsageValue.cpp (1.8.11: craft pass buys vendor materials)
 #include <tuple>
 #include <cmath>
 #include "playerbot/silvermoon/Crowd.h"
@@ -1433,15 +1434,34 @@ static bool SilvermoonCraftPass(Player* bot, bool allowBuying)
         AuctionHouseObject* house = houseEntry ? sAuctionMgr.GetAuctionsMap(houseEntry) : nullptr;
         if (!house)
             continue;
-        uint32 budget = uint32(SilvermoonSpendMoney(bot) * (upgrade ? 0.20f : 0.03f));
+        // (1.8.11, S: "for alchemy give bots a nudge to check the AH - should be a lot of cheap herbs"):
+        // skill-ups may spend 10% (was 3%)
+        uint32 budget = uint32(SilvermoonSpendMoney(bot) * (upgrade ? 0.20f : 0.10f));
         if (!budget)
             continue;
         // cheapest buyouts first, per missing material
         std::vector<AuctionEntry*> picks;
         uint32 total = 0;
         bool covered = true;
+        std::vector<std::pair<uint32, uint32>> fromVendor;      // item, lots - vendor goods aren't auctioned
         for (auto const& need : missing)
         {
+            // 1.8.11: vendor materials (Empty Vials for every Alchemy recipe, thread, flux...) are bought from
+            // the city's trade vendor at its price - Alchemy sat at 4 because the vials never showed up on the AH
+            if (SilvermoonSoldByVendor(need.first))
+            {
+                ItemPrototype const* vp = sObjectMgr.GetItemPrototype(need.first);
+                uint32 per = vp && vp->BuyCount ? vp->BuyCount : 1;
+                uint32 lots = (need.second + per - 1) / per;
+                if (!vp || !vp->BuyPrice)
+                {
+                    covered = false;
+                    continue;
+                }
+                fromVendor.push_back({ need.first, lots });
+                total += vp->BuyPrice * lots;
+                continue;
+            }
             std::vector<AuctionEntry*> offers;
             for (auto const& entry : house->GetAuctions())
             {
@@ -1467,6 +1487,16 @@ static bool SilvermoonCraftPass(Player* bot, bool allowBuying)
         }
         if (!covered || total > budget || total > SilvermoonSpendMoney(bot))
             continue;
+        for (auto const& [item, lots] : fromVendor)
+        {
+            ItemPrototype const* vp = sObjectMgr.GetItemPrototype(item);
+            uint32 per = vp->BuyCount ? vp->BuyCount : 1;
+            ItemPosCountVec dest;
+            if (bot->CanStoreNewItem(NULL_BAG, NULL_SLOT, dest, item, lots * per) != EQUIP_ERR_OK)
+                continue;
+            bot->ModifyMoney(-int32(vp->BuyPrice * lots));
+            bot->StoreNewItem(dest, item, true);
+        }
         for (AuctionEntry* a : picks)
             a->UpdateBid(a->buyout, bot); // buys it out; the auction entry is gone afterwards
         bought = true;
@@ -3671,6 +3701,8 @@ void RandomPlayerbotMgr::SilvermoonFastProcessBot(Player* player, PlayerbotAI* a
     SilvermoonRoguePoisons(player);     // 1.8.1: rogues learn, make and carry poisons
     SilvermoonBagVendorTrip(player);    // 1.8.3: your always-online alts' "vendor when N slots free"
     SilvermoonQueueHandIn(player);      // 1.8.8: queued quest done and its ender in reach - hand it in
+    if (!GetEventValue(bot, "silvermoon_dungeon"))
+        SilvermoonAlchemyShoppingTrip(player);   // 1.8.11: alchemists well behind shop for herbs
     // crafting in the field (1.8.4, S: "give me something measurable" - craft skills barely moved: Alchemy
     // averaged 4 across 245 bots, 17 crafts by 12 bots in 3 hours): the craft pass only ran while resting
     // in a town, and random bots rarely rest there. Now also every 20 minutes anywhere, out of combat,

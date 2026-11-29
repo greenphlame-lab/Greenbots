@@ -1,5 +1,6 @@
 #include "playerbot/playerbot.h"
 #include "Professions.h"
+#include "playerbot/RandomPlayerbotMgr.h"
 #include "playerbot/PlayerbotAIConfig.h"
 #include "playerbot/TravelMgr.h"
 #include "playerbot/TravelNode.h"
@@ -925,6 +926,34 @@ void ai::SilvermoonLevelPass(Player* bot)
     }
 }
 
+void ai::SilvermoonAlchemyShoppingTrip(Player* bot)
+{
+    const uint32 SKILL_ALCHEMY_ID = 171;
+    if (!bot || SilvermoonIsOwn(bot) || !bot->IsAlive() || bot->IsInCombat() || bot->IsTaxiFlying() || bot->GetGroup() ||
+        !bot->HasSkill(SKILL_ALCHEMY_ID) || bot->GetMoney() < 2000)
+        return;
+    uint32 value = bot->GetSkillValuePure(SKILL_ALCHEMY_ID);
+    if (value >= bot->GetSkillMaxPure(SKILL_ALCHEMY_ID) || value + 40 > bot->GetLevel() * 5)
+        return;                      // capped (needs its rank) or not far behind
+    static std::mutex tripLock;
+    static std::unordered_map<uint32, time_t> lastTrip;
+    {
+        std::lock_guard<std::mutex> guard(tripLock);
+        time_t& t = lastTrip[bot->GetGUIDLow()];
+        if (time(nullptr) - t < 2 * HOUR)
+            return;
+        t = time(nullptr);
+    }
+    std::lock_guard<std::mutex> guard(orderLock);
+    if (goOrders.count(bot->GetGUIDLow()))
+        return;
+    GoOrder& order = goOrders[bot->GetGUIDLow()];
+    order.flag = UNIT_NPC_FLAG_AUCTIONEER;
+    order.what = "the auction house (herbs for Alchemy)";
+    order.at = time(nullptr);
+    sLog.outBasic("Silvermoon: bot %s (Alchemy %u, level %u) goes to the auction house for herbs", bot->GetName(), value, bot->GetLevel());
+}
+
 void ai::SilvermoonBagVendorTrip(Player* bot)
 {
     if (!bot || !SilvermoonIsOwn(bot) || !bot->IsAlive() || bot->IsInCombat() || bot->IsTaxiFlying())
@@ -1381,7 +1410,12 @@ bool ai::SilvermoonGoGoal(Player* bot, SilvermoonScoredGoal& goal)
         // Go to > Auction house (1.8.1, S: Guile got there but listed nothing): post everything marked for
         // the AH (your "AH" rules included); the vendor trip sells as before
         if (order.flag & UNIT_NPC_FLAG_AUCTIONEER)
+        {
             bai->DoSpecificAction("ah", Event("silvermoon go", "vendor"), true);
+            // 1.8.11: an Alchemy shopping trip - the town craft pass (buys herbs and vials, brews) runs now
+            if (order.what.find("Alchemy") != std::string::npos)
+                sRandomPlayerbotMgr.SetEventValue(bot->GetGUIDLow(), "silvermoon_craft", 0, 0);
+        }
         else
             bai->DoSpecificAction("sell", Event("silvermoon go", "legacy all"), true);
         // up to 15 yards counts as there, but selling needs the vendor in reach: the vendor becomes the
