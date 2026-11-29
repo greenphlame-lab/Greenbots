@@ -47,4 +47,7 @@ namespace ai
     // 1.8.8 (S: "right next to turn in but won't complete quest in queue"): the queued quest is done and
     // its quest ender stands within 20 yards - walk up and hand it in
     void SilvermoonQueueHandIn(Player* bot);
+    // 1.8.13: the top quest step has had nothing to do for a while - move it behind the next quest step
+    // (false when there's no other quest step to try)
+    bool SilvermoonQueueDefer(Player* bot);
 }

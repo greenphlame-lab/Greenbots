@@ -786,6 +786,28 @@ int ai::SilvermoonQueueStep(Player* bot, uint8_t& kind, uint32_t& id)
     return result;
 }
 
+bool ai::SilvermoonQueueDefer(Player* bot)
+{
+    std::lock_guard<std::mutex> guard(queueLock);
+    AqQueue& q = Get(bot->GetGUIDLow());
+    if (q.steps.size() < 2 || q.steps.front().kind != AQ_QUEST)
+        return false;
+    size_t next = 0;
+    for (size_t i = 1; i < q.steps.size() && !next; ++i)
+        if (q.steps[i].kind == AQ_QUEST)
+            next = i;
+    if (!next)
+        return false;
+    AqStep s = q.steps.front();
+    s.started = 0;
+    s.issued = false;
+    Note(bot, s, "nothing to do for it right now - trying the next quest first");
+    q.steps.erase(q.steps.begin());
+    q.steps.insert(q.steps.begin() + next, s);     // right after the quest that now leads
+    Save(bot->GetGUIDLow(), q);
+    return true;
+}
+
 void ai::SilvermoonQueueHandIn(Player* bot)
 {
     if (!bot || !bot->IsAlive() || bot->IsInCombat() || bot->IsTaxiFlying() || !SilvermoonIsOwn(bot))

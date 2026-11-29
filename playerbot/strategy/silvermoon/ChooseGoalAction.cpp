@@ -1425,7 +1425,20 @@ bool ChooseGoalAction::Execute(Event& event)
                 // nothing to walk to: say so (once a minute) instead of waiting silently
                 static std::mutex noFitLock;
                 static std::unordered_map<uint32, time_t> noFitAt;
+                static std::unordered_map<uint32, std::pair<uint32, time_t>> noFitSince;   // quest, since when
                 std::lock_guard<std::mutex> guard(noFitLock);
+                // 1.8.13 (S: Mommy stuck on The Defias Brotherhood - a rare messenger's drop - "it should at
+                // least go to Stormwind and pick up the other quests"): 5 minutes with nothing to do for the
+                // top quest and the queue tries its next quest first; this one comes back after it
+                auto& since = noFitSince[bot->GetGUIDLow()];
+                if (since.first != qId)
+                    since = { qId, time(nullptr) };
+                else if (time(nullptr) - since.second >= 5 * MINUTE && SilvermoonQueueDefer(bot))
+                {
+                    since = { 0, 0 };
+                    SET_AI_VALUE2(int, "manual int", "silvermoon goal retry at", 0);
+                    return false;
+                }
                 time_t& at = noFitAt[bot->GetGUIDLow()];
                 if (time(nullptr) - at >= MINUTE)
                 {
