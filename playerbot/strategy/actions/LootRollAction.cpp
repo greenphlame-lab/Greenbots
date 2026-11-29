@@ -3,6 +3,7 @@
 #include "LootRollAction.h"
 #include "playerbot/strategy/values/ItemUsageValue.h"
 #include "playerbot/strategy/values/LootValues.h"
+#include "playerbot/RandomItemMgr.h"
 
 using namespace ai;
 
@@ -219,6 +220,32 @@ RollVote RollAction::CalculateRollVote(ItemQualifier& itemQualifier)
         else
             needVote = ROLL_GREED;
     }
+
+    // Silvermoon 1.8.17 (S: "Doorknob didn't roll need on Blighted Leggings that would have given +10 shadow
+    // spell power and 17 spirit; check bots' item priority"): a clear step up in the same slot is a need roll
+    // even when the stat comparison doesn't call it an upgrade - better quality than what's worn there, a
+    // higher item level, something this class can wear, and not bound to anyone yet. Every roll on a green or
+    // better item is logged with why.
+    ItemPrototype const* rollProto = sObjectMgr.GetItemPrototype(itemQualifier.GetId());
+    if (needVote != ROLL_NEED && rollProto && (rollProto->Class == ITEM_CLASS_ARMOR || rollProto->Class == ITEM_CLASS_WEAPON) &&
+        rollProto->InventoryType != INVTYPE_NON_EQUIP && bot->CanUseItem(rollProto) == EQUIP_ERR_OK)
+    {
+        uint16 dest = 0;
+        if (bot->CanEquipNewItem(NULL_SLOT, dest, rollProto->ItemId, true) == EQUIP_ERR_OK)
+        {
+            Item* worn = bot->GetItemByPos(dest);
+            ItemPrototype const* wornProto = worn ? worn->GetProto() : nullptr;
+            bool armorFits = rollProto->Class != ITEM_CLASS_ARMOR || rollProto->SubClass == ITEM_SUBCLASS_ARMOR_MISC ||
+                sRandomItemMgr.ShouldEquipArmorForSpec(bot->getClass(), sRandomItemMgr.GetPlayerSpecId(bot), rollProto);
+            bool weaponFits = rollProto->Class != ITEM_CLASS_WEAPON ||
+                sRandomItemMgr.ShouldEquipWeaponForSpec(bot->getClass(), sRandomItemMgr.GetPlayerSpecId(bot), rollProto);
+            if (armorFits && weaponFits && (!wornProto || (rollProto->Quality > wornProto->Quality && rollProto->ItemLevel > wornProto->ItemLevel)))
+                needVote = ROLL_NEED;
+        }
+    }
+    if (rollProto && rollProto->Quality >= ITEM_QUALITY_UNCOMMON)
+        sLog.outBasic("Silvermoon: %s rolls %s on %s (usage %u)", bot->GetName(),
+            needVote == ROLL_NEED ? "need" : needVote == ROLL_GREED ? "greed" : "pass", rollProto->Name1, uint32(usage));
 
     bool canLoot = StoreLootAction::IsLootAllowed(itemQualifier, bot->GetPlayerbotAI());
 
