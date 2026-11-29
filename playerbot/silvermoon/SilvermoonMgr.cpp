@@ -21,6 +21,7 @@
 #include "playerbot/RandomPlayerbotFactory.h"
 #include "playerbot/strategy/values/ItemUsageValue.h"
 #include "playerbot/strategy/values/CraftValues.h"
+#include "Mails/Mail.h"
 #include "AuctionHouse/AuctionHouseMgr.h"
 #include "playerbot/strategy/values/LastMovementValue.h"
 #include "Accounts/AccountMgr.h"
@@ -1447,6 +1448,172 @@ static void SilvermoonTrainNearby(Player* bot)
     }
 }
 
+// Cross-profession orders (1.8.12, S: "ensure profs are crafting things other profs need, like
+// blacksmiths crafting rods for enchanters"). Items one profession makes that another profession's
+// recipes use - Silver Rods for an enchanter's Runed Silver Rod, bars for a blacksmith, bolts of cloth
+// for a leatherworker... - are tracked as wants: every 10 minutes, each random bot with a recipe that
+// still gives it skill and lacks such a material counts as a buyer. A bot that can make one crafts it in
+// its craft pass (from its own materials, or buying them like a skill-up) and mails it to a buyer, who
+// pays twice the item's vendor price (at least 10 copper each) - only a buyer that can spare it (10% of
+// its money at most). Money moves between the two; nothing is made out of nothing.
+namespace
+{
+    struct CrossData
+    {
+        std::unordered_map<uint32, uint32> madeBy;                                   // item -> skill that makes it
+        std::unordered_map<uint32, std::vector<std::pair<uint32, uint32>>> needs;   // recipe spell -> (item, count) made by another skill
+    };
+    CrossData const& Cross()
+    {
+        static CrossData data;
+        static std::once_flag once;
+        std::call_once(once, []()
+        {
+            static const std::set<uint32> crafts = { 164, 165, 171, 185, 186, 197, 202, 333, 129 };
+            std::unordered_map<uint32, uint32> spellSkill;
+            for (uint32 j = 0; j < sSkillLineAbilityStore.GetNumRows(); ++j)
+                if (SkillLineAbilityEntry const* line = sSkillLineAbilityStore.LookupEntry(j))
+                    if (crafts.count(line->skillId))
+                        spellSkill[line->spellId] = line->skillId;
+            for (auto const& [spellId, skill] : spellSkill)
+                if (SpellEntry const* spell = sServerFacade.LookupSpellInfo(spellId))
+                    for (int i = 0; i < 3; ++i)
+                        if (spell->Effect[i] == SPELL_EFFECT_CREATE_ITEM && spell->EffectItemType[i] && !data.madeBy.count(spell->EffectItemType[i]))
+                            data.madeBy[spell->EffectItemType[i]] = skill;
+            for (auto const& [spellId, skill] : spellSkill)
+            {
+                SpellEntry const* spell = sServerFacade.LookupSpellInfo(spellId);
+                if (!spell)
+                    continue;
+                auto add = [&](uint32 item, uint32 count)
+                {
+                    auto made = data.madeBy.find(item);
+                    if (item && made != data.madeBy.end() && made->second != skill)
+                        data.needs[spellId].push_back({ item, count });
+                };
+                for (uint8 i = 0; i < MAX_SPELL_REAGENTS; ++i)
+                    if (spell->Reagent[i] > 0 && spell->ReagentCount[i])
+                        add(uint32(spell->Reagent[i]), spell->ReagentCount[i]);
+                for (uint8 i = 0; i < MAX_SPELL_TOTEMS; ++i)
+                    if (spell->Totem[i])
+                        add(spell->Totem[i], 1);                                     // a tool (rod): one is enough
+            }
+            sLog.outBasic("Silvermoon: cross-profession orders: %u recipes use %u items another profession makes",
+                uint32(data.needs.size()), uint32(data.madeBy.size()));
+        });
+        return data;
+    }
+
+    struct CrossWant { uint32 buyer; uint32 count; };
+    std::mutex g_crossLock;
+    std::map<std::pair<uint32, uint32>, std::vector<CrossWant>> g_crossWants;   // (team, item) -> buyers
+    time_t g_crossAt = 0;
+
+    uint32 CrossPrice(ItemPrototype const* proto)
+    {
+        return std::max<uint32>(10, proto->SellPrice * 2);
+    }
+
+    // with g_crossLock held
+    void RefreshCrossWants()
+    {
+        time_t now = time(nullptr);
+        if (now < g_crossAt)
+            return;
+        g_crossAt = now + 10 * MINUTE;
+        g_crossWants.clear();
+        CrossData const& data = Cross();
+        uint32 buyers = 0;
+        for (auto const& entry : sRandomPlayerbotMgr.GetAllBots())
+        {
+            Player* p = entry.second;
+            if (!p || !p->IsInWorld() || !p->GetPlayerbotAI())
+                continue;
+            std::map<uint32, uint32> want;
+            for (auto const& [spellId, items] : data.needs)
+            {
+                if (!p->HasSpell(spellId) || !ShouldCraftSpellValue::SpellGivesSkillUp(spellId, p))
+                    continue;
+                for (auto const& [item, count] : items)
+                {
+                    uint32 have = p->GetItemCount(item);
+                    if (have < count)
+                        want[item] = std::max(want[item], std::min<uint32>(count - have, 20));
+                }
+            }
+            for (auto const& [item, count] : want)
+                g_crossWants[{ uint32(p->GetTeam()), item }].push_back({ p->GetGUIDLow(), count });
+            if (!want.empty())
+                ++buyers;
+        }
+        sLog.outBasic("Silvermoon: cross-profession orders: %u bots want %u kinds of material from other professions", buyers, uint32(g_crossWants.size()));
+    }
+
+    // another bot of its faction wants what this recipe makes (and this bot isn't one of the buyers)
+    bool CrossWanted(Player* bot, uint32 itemId)
+    {
+        std::lock_guard<std::mutex> guard(g_crossLock);
+        RefreshCrossWants();
+        auto it = g_crossWants.find({ uint32(bot->GetTeam()), itemId });
+        if (it == g_crossWants.end() || it->second.empty())
+            return false;
+        for (CrossWant const& w : it->second)
+            if (w.buyer == bot->GetGUIDLow())
+                return false;                                                       // it needs it itself
+        return true;
+    }
+
+    // mail what it holds of this item to the buyers who can pay
+    void CrossDeliver(Player* bot, uint32 itemId)
+    {
+        ItemPrototype const* proto = sObjectMgr.GetItemPrototype(itemId);
+        if (!proto)
+            return;
+        std::lock_guard<std::mutex> guard(g_crossLock);
+        auto it = g_crossWants.find({ uint32(bot->GetTeam()), itemId });
+        if (it == g_crossWants.end())
+            return;
+        uint32 price = CrossPrice(proto);
+        for (auto w = it->second.begin(); w != it->second.end();)
+        {
+            uint32 have = bot->GetItemCount(itemId);
+            if (!have)
+                break;
+            Player* buyer = sObjectMgr.GetPlayer(ObjectGuid(HIGHGUID_PLAYER, w->buyer));
+            uint32 count = std::min(have, w->count);
+            if (!buyer || !buyer->IsInWorld() || buyer == bot)
+            {
+                w = it->second.erase(w);
+                continue;
+            }
+            // what it can spare: 10% of its money at most
+            while (count && uint64(price) * count * 10 > buyer->GetMoney())
+                --count;
+            if (!count)
+            {
+                ++w;
+                continue;
+            }
+            Item* sent = Item::CreateItem(itemId, count);
+            if (!sent)
+                break;
+            bot->DestroyItemCount(itemId, count, true);
+            buyer->ModifyMoney(-int32(price * count));
+            bot->ModifyMoney(int32(price * count));
+            MailDraft draft(std::string(proto->Name1), std::string("Made for your trade by ") + bot->GetName() + ".");
+            draft.AddItem(sent);
+            draft.SendMailTo(MailReceiver(ObjectGuid(HIGHGUID_PLAYER, w->buyer)), MailSender(bot));
+            sLog.outBasic("Silvermoon: bot %s sent %u x %s to %s (another profession's material) for %u copper",
+                bot->GetName(), count, proto->Name1, buyer->GetName(), price * count);
+            w->count -= count;
+            if (!w->count)
+                w = it->second.erase(w);
+            else
+                ++w;
+        }
+    }
+}
+
 // Silvermoon patch: professions without economy creep. Called for a bot that is resting in a
 // town or city. For every recipe it knows that would still raise its skill, or that makes
 // gear it would equip:
@@ -1554,7 +1721,8 @@ static bool SilvermoonCraftPass(Player* bot, bool allowBuying)
             context->GetValue<ItemUsage>("item usage", std::to_string(itemId))->Get() == ItemUsage::ITEM_USAGE_EQUIP;
         bool forSale = RandomPlayerbotMgr::SilvermoonIsCrafter(bot->GetGUIDLow()) && proto->Quality >= ITEM_QUALITY_UNCOMMON &&
             proto->InventoryType != INVTYPE_NON_EQUIP && bot->GetItemCount(itemId) < 2;
-        if (!skillUp && !upgrade && !forSale)
+        bool forOthers = CrossWanted(bot, itemId);   // 1.8.12: another profession needs it
+        if (!skillUp && !upgrade && !forSale && !forOthers)
             continue;
 
         std::map<uint32, uint32> missing; // reagent -> count still needed
@@ -1584,7 +1752,7 @@ static bool SilvermoonCraftPass(Player* bot, bool allowBuying)
             bot->StoreNewItem(dest, itemId, true, Item::GenerateItemRandomPropertyId(itemId));
             bot->UpdateCraftSkill(spellId);
             ++crafted;
-            sLog.outBasic("Silvermoon: bot %s crafted %s (%s)", bot->GetName(), proto->Name1, upgrade ? "gear for itself" : "skill-up");
+            sLog.outBasic("Silvermoon: bot %s crafted %s (%s)", bot->GetName(), proto->Name1, upgrade ? "gear for itself" : skillUp ? "skill-up" : forOthers ? "for another profession" : "to sell");
             // the same recipe again while it still gives skill-ups and the materials last (S: stacks
             // of Linen Cloth become bandages until they stop skilling First Aid)
             while (skillUp && crafted < 20 && ShouldCraftSpellValue::SpellGivesSkillUp(spellId, bot))
@@ -1603,6 +1771,8 @@ static bool SilvermoonCraftPass(Player* bot, bool allowBuying)
                 bot->UpdateCraftSkill(spellId);
                 ++crafted;
             }
+            if (forOthers)
+                CrossDeliver(bot, itemId);
             continue;
         }
 
@@ -1679,7 +1849,7 @@ static bool SilvermoonCraftPass(Player* bot, bool allowBuying)
             a->UpdateBid(a->buyout, bot); // buys it out; the auction entry is gone afterwards
         bought = true;
         sLog.outBasic("Silvermoon: bot %s bought materials for %s on the auction house for %u copper (%s, budget %u)",
-            bot->GetName(), proto->Name1, total, upgrade ? "gear for itself" : "skill-up", budget);
+            bot->GetName(), proto->Name1, total, upgrade ? "gear for itself" : skillUp ? "skill-up" : forOthers ? "for another profession" : "to sell", budget);
     }
     return bought;
 }
