@@ -50,4 +50,6 @@ namespace ai
     // 1.8.13: the top quest step has had nothing to do for a while - move it behind the next quest step
     // (false when there's no other quest step to try)
     bool SilvermoonQueueDefer(Player* bot);
+    // 1.8.13: switching Auto cancels a dungeon Push (its steps come off, queue only goes off)
+    void SilvermoonQueueAutoToggled(uint32_t guid);
 }

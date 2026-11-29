@@ -348,11 +348,12 @@ std::vector<uint32> SilvermoonAutoGuids()
     return out;
 }
 
-namespace ai { void SilvermoonAutoToggled(uint32 guid); }
+namespace ai { void SilvermoonAutoToggled(uint32 guid); void SilvermoonQueueAutoToggled(uint32_t guid); }
 
 void SilvermoonSetAuto(uint32 guid, bool on)
 {
-    ai::SilvermoonAutoToggled(guid);   // 1.8.13: a switch of Auto ends a Gather order
+    ai::SilvermoonAutoToggled(guid);        // 1.8.13: a switch of Auto ends a Gather order...
+    ai::SilvermoonQueueAutoToggled(guid);   // ...and a dungeon Push
     {
         std::lock_guard<std::mutex> guard(silvermoonAutoLock);
         silvermoonAuto[guid] = on;

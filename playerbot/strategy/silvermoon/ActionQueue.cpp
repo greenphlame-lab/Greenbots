@@ -2,6 +2,7 @@
 #include "ActionQueue.h"
 #include "Policies.h"
 #include "Professions.h"
+#include "playerbot/PlayerbotMgr.h"
 #include "playerbot/TravelNode.h"
 #include "Globals/ObjectMgr.h"
 #include "Server/SQLStorages.h"
@@ -42,6 +43,8 @@ namespace
     std::unordered_map<uint32, AqQueue> queues;
     std::unordered_map<uint32, bool> loaded;
     const time_t STEP_TIMEOUT = 2 * HOUR;
+    const uint32 PUSH_MARK = 0xD0D0;          // a train/go step added by a dungeon Push
+    std::unordered_map<uint32, time_t> pushAt; // guid -> last Push (queueLock)
     const size_t QUEUE_MAX = 20;
     const char* PLACES[] = { "inn", "flight", "ah", "bank", "vendor", "repair" };
     const char* PLACE_NAMES[] = { "the inn", "the flight master", "the auction house", "the bank", "a vendor", "a repair vendor" };
@@ -535,9 +538,10 @@ bool ai::SilvermoonQueueCommand(Player* bot, std::string const& param, std::stri
         }
         if (!starts.empty() && q.steps.size() + 3 <= QUEUE_MAX)      // nothing new: no second train/repair/vendor
         {
-            AqStep train; train.kind = AQ_TRAIN; q.steps.push_back(train);
-            AqStep repair; repair.kind = AQ_GO; repair.a = 5; q.steps.push_back(repair);
-            AqStep vendor; vendor.kind = AQ_GO; vendor.a = 4; q.steps.push_back(vendor);
+            // c = PUSH_MARK: these came with a Push (1.8.13: switching Auto takes them off again)
+            AqStep train; train.kind = AQ_TRAIN; train.c = PUSH_MARK; q.steps.push_back(train);
+            AqStep repair; repair.kind = AQ_GO; repair.a = 5; repair.c = PUSH_MARK; q.steps.push_back(repair);
+            AqStep vendor; vendor.kind = AQ_GO; vendor.a = 4; vendor.c = PUSH_MARK; q.steps.push_back(vendor);
         }
         std::string name = DungeonName(key);
         if (starts.empty())
@@ -562,6 +566,13 @@ bool ai::SilvermoonQueueCommand(Player* bot, std::string const& param, std::stri
             if (!q.only)
                 reply += " Queue only is on: I'll do just the queue now.";
             q.only = true;
+            pushAt[guid] = time(nullptr);
+            // 1.8.13 (S: "same thing for push as with gather"): you're playing it on Manual - Auto comes on
+            if (!bot->GetPlayerbotAI() && bot->GetPlayerbotMgr())
+            {
+                bot->GetPlayerbotMgr()->HandlePlayerbotCommand("self", bot);
+                reply += " Auto is on.";
+            }
         }
         sLog.outBasic("Silvermoon: %s pushed dungeon %s: %u quest chains", bot->GetName(), name.c_str(), uint32(starts.size()));
     }
@@ -792,6 +803,34 @@ int ai::SilvermoonQueueStep(Player* bot, uint8_t& kind, uint32_t& id)
     if (changed)
         Save(guid, q);
     return result;
+}
+
+// 1.8.13 (S: "same thing for push as with gather" - switching Auto cancels it): a switch of Auto takes the
+// pushed dungeon steps off the queue and turns "queue only" off, except the switch the Push itself made
+void ai::SilvermoonQueueAutoToggled(uint32 guid)
+{
+    std::lock_guard<std::mutex> guard(queueLock);
+    auto at = pushAt.find(guid);
+    if (at != pushAt.end() && time(nullptr) - at->second < 30)
+        return;
+    AqQueue& q = Get(guid);
+    size_t before = q.steps.size();
+    bool pushed = false;
+    for (AqStep const& s : q.steps)
+        if ((s.kind == AQ_QUEST && (s.b >> 8)) || (s.kind != AQ_QUEST && s.c == PUSH_MARK))
+            pushed = true;
+    if (!pushed)
+        return;
+    q.steps.erase(std::remove_if(q.steps.begin(), q.steps.end(), [](AqStep const& s)
+        { return (s.kind == AQ_QUEST && (s.b >> 8)) || (s.kind != AQ_QUEST && s.c == PUSH_MARK); }), q.steps.end());
+    q.only = false;
+    if (!q.steps.empty())
+    {
+        q.steps.front().started = 0;
+        q.steps.front().issued = false;
+    }
+    Save(guid, q);
+    sLog.outBasic("Silvermoon: character %u switched Auto, its dungeon push is cancelled (%u steps off the queue)", guid, uint32(before - q.steps.size()));
 }
 
 bool ai::SilvermoonQueueDefer(Player* bot)
