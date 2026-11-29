@@ -3,7 +3,7 @@
 #include <string>
 
 class Player;
-class WorldPosition;
+namespace ai { class WorldPosition; }
 
 // Quest items used on their targets (1.8.14, S: "can we fix bots not using quest items on objects" - The
 // Sacred Flame stalled 50 times with 0 finished: its Etched Phial has to be used at the flame). For a quest in

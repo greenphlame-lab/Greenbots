@@ -105,6 +105,7 @@ using namespace MaNGOS;
 #include "playerbot/strategy/silvermoon/Mercenary.h"
 #include "playerbot/strategy/silvermoon/QuestItems.h"
 namespace ai { void SilvermoonTrail(Player* bot); }   // SurviveStrategy.cpp (1.8.14)
+static void SilvermoonOwnQuickTick(Player* player);   // 1.8.14, below
 bool SilvermoonSoldByVendor(uint32 itemId); // ItemUsageValue.cpp (1.8.11: craft pass buys vendor materials)
 #include <tuple>
 #include <set>
@@ -1694,6 +1695,19 @@ static std::vector<uint32> const& SilvermoonFocusObjects(uint32 focus)
     return out;
 }
 
+// a craft pass due sooner than the usual 8-15 minutes (walked to a station)
+static std::mutex g_craftSoonLock;
+static std::unordered_map<uint32, time_t> g_craftSoon;
+static bool SilvermoonCraftSoonDue(uint32 guid)
+{
+    std::lock_guard<std::mutex> guard(g_craftSoonLock);
+    auto it = g_craftSoon.find(guid);
+    if (it == g_craftSoon.end() || time(nullptr) < it->second)
+        return false;
+    g_craftSoon.erase(it);
+    return true;
+}
+
 // the nearest object of that focus within range, or null
 static GameObject* SilvermoonNearestFocus(Player* bot, uint32 focus, float range)
 {
@@ -1990,7 +2004,10 @@ static bool SilvermoonCraftPass(Player* bot, bool allowBuying)
         if (GameObject* station = SilvermoonNearestFocus(bot, wantFocus, 250.0f))
         {
             bot->GetMotionMaster()->MovePoint(0, station->GetPositionX(), station->GetPositionY(), station->GetPositionZ(), FORCED_MOVEMENT_RUN);
-            sRandomPlayerbotMgr.SetEventValue(bot->GetGUIDLow(), "silvermoon_craft", 1, 40);
+            {
+                std::lock_guard<std::mutex> guard(g_craftSoonLock);
+                g_craftSoon[bot->GetGUIDLow()] = time(nullptr) + 40;   // the next pass, at the station
+            }
             sLog.outBasic("Silvermoon: bot %s walks to %s to craft (%u yards)", bot->GetName(), station->GetGOInfo()->name, uint32(bot->GetDistance(station)));
         }
     }
@@ -4152,7 +4169,7 @@ void RandomPlayerbotMgr::SilvermoonUpdate(uint32 elapsed)
                 if (!p->HasFlag(PLAYER_FLAGS, PLAYER_FLAGS_RESTING) || p->IsTaxiFlying())
                     return;
                 uint32 guid = p->GetGUIDLow();
-                if (GetEventValue(guid, "silvermoon_dungeon") || GetEventValue(guid, "silvermoon_craft"))
+                if (GetEventValue(guid, "silvermoon_dungeon") || (GetEventValue(guid, "silvermoon_craft") && !SilvermoonCraftSoonDue(guid)))
                     return;
                 SetEventValue(guid, "silvermoon_craft", 1, (SilvermoonIsCrafter(guid) ? 8 : 15) * MINUTE);
                 SilvermoonFixProfessions(p);
@@ -4247,7 +4264,7 @@ static void SilvermoonMailInPassing(Player* player)
             }
         }
         if (due && ai && player->IsAlive() && !player->IsInCombat() && !player->IsTaxiFlying() && player->GetMailSize() &&
-            !sRandomPlayerbotMgr.GetEventValue(bot, "silvermoon_dungeon") && ai::SilvermoonHasPlayerMail(player))
+            !sRandomPlayerbotMgr.SilvermoonDungeonOf(bot) && ai::SilvermoonHasPlayerMail(player))
         {
             GameObject* box = nullptr;
             float best = 40.0f;
@@ -4344,7 +4361,7 @@ static void SilvermoonOwnQuickTick(Player* player)
     ai::SilvermoonTrail(player);
     SilvermoonQueueHandIn(player);
     SilvermoonMailInPassing(player);
-    if (!sRandomPlayerbotMgr.GetEventValue(player->GetGUIDLow(), "silvermoon_dungeon"))
+    if (!sRandomPlayerbotMgr.SilvermoonDungeonOf(player->GetGUIDLow()))
         ai::SilvermoonUseQuestItems(player);
 }
 
