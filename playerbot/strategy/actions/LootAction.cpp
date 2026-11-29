@@ -13,6 +13,7 @@
 
 
 using namespace ai;
+namespace ai { bool SilvermoonIsOwn(Player* bot); }
 
 bool LootAction::Execute(Event& event)
 {
@@ -141,7 +142,16 @@ bool OpenLootAction::DoLoot(LootObject& lootObject)
         return false;
 
     if (lootObject.skillId == SKILL_MINING)
-        return ai->HasSkill(SKILL_MINING) ? ai->CastSpell(MINING, bot) : false;
+    {
+        // Silvermoon 1.8.18 (S: "concerned he's not mining the node fully"): your characters log each swing -
+        // the node, their skill, and the node's state - so a vein left half-mined or a swing without a skill-up
+        // shows in the log
+        bool cast = ai->HasSkill(SKILL_MINING) ? ai->CastSpell(MINING, bot) : false;
+        if (ai::SilvermoonIsOwn(bot) && go)
+            sLog.outBasic("Silvermoon: %s swings at %s (Mining %u, node state %u, loot state %u): %s", bot->GetName(), go->GetGOInfo()->name,
+                uint32(bot->GetSkillValue(SKILL_MINING)), uint32(go->GetGoState()), uint32(go->GetLootState()), cast ? "cast" : "couldn't cast");
+        return cast;
+    }
 
     if (lootObject.skillId == SKILL_HERBALISM)
     {
