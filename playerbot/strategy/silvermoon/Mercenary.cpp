@@ -90,7 +90,7 @@ namespace
 
 uint32_t ai::SilvermoonMercRate(uint32_t level)
 {
-    return 50 + level * level;
+    return 100 + 2 * level * level;   // S: "steeper" (was 50 + level x level)
 }
 
 bool ai::SilvermoonIsMerc(uint32_t botGuid)

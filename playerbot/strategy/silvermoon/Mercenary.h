@@ -9,8 +9,8 @@ class Player;
 // level-based scaling route to be in my grp and money goes from my pocket to theirs, hourly flat fee
 // then over time"). A random bot of your level (3 either side) and faction joins your group for pay.
 // The first hour is paid when you hire, then another hour every hour while it stays; the money moves
-// from your character to the bot's (nothing is made or lost). Rate: 50 copper + level x level copper an
-// hour (level 20: 4s 50c, level 40: 16s 50c, level 60: 36s 50c). When you can't pay the next hour, or
+// from your character to the bot's (nothing is made or lost). Rate: 1 silver + 2 x level x level copper
+// an hour (level 20: 9s, level 30: 19s, level 40: 33s, level 60: 73s). When you can't pay the next hour, or
 // you log out, the bot leaves; kicking it ends the contract (the hour already paid isn't returned).
 //
 // Chat command (the Hire window whispers it): ".bot pol merc list | hire <guid> | fire <guid> | show".
