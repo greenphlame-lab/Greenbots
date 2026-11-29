@@ -909,6 +909,37 @@ namespace
     }
 }
 
+// 1.8.17: the nearest crafting station (anvil, forge, fire...) of a spell focus within range
+static GameObject* LevelStation(Player* bot, uint32 focus, float range)
+{
+    static std::mutex lock;
+    static std::map<uint32, std::set<uint32>> cache;
+    std::set<uint32> entries;
+    {
+        std::lock_guard<std::mutex> guard(lock);
+        auto it = cache.find(focus);
+        if (it == cache.end())
+        {
+            std::set<uint32>& out = cache[focus];
+            if (auto r = WorldDatabase.PQuery("SELECT entry FROM gameobject_template WHERE type = %u AND data0 = %u", uint32(GAMEOBJECT_TYPE_SPELL_FOCUS), focus))
+                do { out.insert(r->Fetch()[0].GetUInt32()); } while (r->NextRow());
+            it = cache.find(focus);
+        }
+        entries = it->second;
+    }
+    if (entries.empty())
+        return nullptr;
+    std::list<GameObject*> gos;
+    MaNGOS::AllGameObjectEntriesListInObjectRangeCheck check(*bot, entries, range);
+    MaNGOS::GameObjectListSearcher<MaNGOS::AllGameObjectEntriesListInObjectRangeCheck> searcher(gos, check);
+    Cell::VisitGridObjects(bot, searcher, range);
+    GameObject* best = nullptr;
+    for (GameObject* go : gos)
+        if (go && go->IsSpawned() && (!best || bot->GetDistance(go) < bot->GetDistance(best)))
+            best = go;
+    return best;
+}
+
 void ai::SilvermoonLevelPass(Player* bot)
 {
     PlayerbotAI* ai = bot->GetPlayerbotAI();
@@ -944,6 +975,50 @@ void ai::SilvermoonLevelPass(Player* bot)
         SpellEntry const* spell = sServerFacade.LookupSpellInfo(spellId);
         if (!spell)
             continue;
+        // 1.8.17 (S: "how are profs and master crafters looking" - Fallik cast Copper Tube 60 times in 40 minutes
+        // and stayed at 65: the cast needed a tool or station he didn't have and failed every time): the tool must
+        // be in the bags - bought on the spot if a vendor sells it and it's in a town - and the station (anvil,
+        // forge, fire) within reach, or it walks to the nearest one within 250 yards and casts on the next pass
+        {
+            bool toolMissing = false;
+            for (uint8 i = 0; i < MAX_SPELL_TOTEMS; ++i)
+            {
+                uint32 tool = spell->Totem[i];
+                if (!tool || bot->HasItemCount(tool, 1))
+                    continue;
+                ItemPrototype const* tp = sObjectMgr.GetItemPrototype(tool);
+                ItemPosCountVec toolDest;
+                if (tp && tp->BuyPrice && !VendorsSelling(tool).empty() && bot->HasFlag(PLAYER_FLAGS, PLAYER_FLAGS_RESTING) &&
+                    bot->GetMoney() >= tp->BuyPrice + 100 && bot->CanStoreNewItem(NULL_BAG, NULL_SLOT, toolDest, tool, 1) == EQUIP_ERR_OK)
+                {
+                    bot->ModifyMoney(-int32(tp->BuyPrice));
+                    bot->StoreNewItem(toolDest, tool, true);
+                    sLog.outBasic("Silvermoon: %s bought a %s for %u copper to level a profession (a tool)", bot->GetName(), tp->Name1, tp->BuyPrice);
+                }
+                else
+                    toolMissing = true;
+            }
+            if (toolMissing)
+                continue;
+            if (spell->RequiresSpellFocus)
+            {
+                GameObject* station = LevelStation(bot, spell->RequiresSpellFocus, 250.0f);
+                if (!station)
+                    continue;                                       // none near: another recipe
+                if (bot->GetDistance(station) > std::max(5.0f, float(station->GetGOInfo()->spellFocus.dist) - 1.0f))
+                {
+                    float angle = station->GetAngle(bot);
+                    float tx = station->GetPositionX() + std::cos(angle) * 3.0f, ty = station->GetPositionY() + std::sin(angle) * 3.0f;
+                    float tz = station->GetPositionZ();
+                    bot->UpdateAllowedPositionZ(tx, ty, tz);
+                    ai->GetAiObjectContext()->GetValue<int>("manual int", "silvermoon goal retry at")->Set(int(time(nullptr) + 30));
+                    bot->GetMotionMaster()->MovePoint(0, tx, ty, tz, FORCED_MOVEMENT_RUN);
+                    sLog.outBasic("Silvermoon: %s walks to %s to level a profession (%u yards)", bot->GetName(), station->GetGOInfo()->name, uint32(bot->GetDistance(station)));
+                    crafted = 60;                                    // next pass, there
+                    break;
+                }
+            }
+        }
         uint32 itemId = spell->Effect[0] == SPELL_EFFECT_CREATE_ITEM ? spell->EffectItemType[0] : 0;
         // materials: what's missing, and whether a vendor sells all of it
         std::map<uint32, uint32> missing;
