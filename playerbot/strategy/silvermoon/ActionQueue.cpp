@@ -475,6 +475,7 @@ int ai::SilvermoonQueueStep(Player* bot, uint8_t& kind, uint32_t& id)
                             {
                                 Note(bot, s, "done, on to the next quest in the chain");
                                 s.a = next;
+                                s.c = 0;
                                 s.started = now;
                                 s.issued = false;
                                 changed = true;
@@ -512,6 +513,28 @@ int ai::SilvermoonQueueStep(Player* bot, uint8_t& kind, uint32_t& id)
                 break;
             default:
                 end = "dropped";
+        }
+        // 1.8.11 (S: came back to an empty queue - both quests "failed (2 hours without finishing)"): a quest
+        // step's 2 hours count from its last progress (a kill or item for it), and a finished quest waiting
+        // to be handed in never times out
+        if (!end && s.kind == AQ_QUEST)
+        {
+            QuestStatus qs = bot->GetQuestStatus(s.a);
+            uint32 progress = 0;
+            if (qs == QUEST_STATUS_INCOMPLETE || qs == QUEST_STATUS_COMPLETE)
+            {
+                QuestStatusData const& d = bot->getQuestStatusMap()[s.a];
+                for (int i = 0; i < QUEST_OBJECTIVES_COUNT; ++i)
+                    progress += d.m_creatureOrGOcount[i] + d.m_itemcount[i];
+            }
+            if (progress != s.c)
+            {
+                s.c = progress;
+                s.started = now;
+                changed = true;
+            }
+            if (qs == QUEST_STATUS_COMPLETE)
+                s.started = now;
         }
         if (!end && now - s.started > STEP_TIMEOUT)
             end = "failed (2 hours without finishing)";

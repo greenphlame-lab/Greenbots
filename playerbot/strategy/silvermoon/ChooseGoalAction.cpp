@@ -1336,6 +1336,7 @@ bool ChooseGoalAction::Execute(Event& event)
             if (fitting.empty() && qKind == AQ_QUEST)
             {
                 QuestStatus qs = bot->GetQuestStatus(qId);
+                std::string directWhy = "not a pick-up or hand-in";
                 bool handIn = qs == QUEST_STATUS_COMPLETE;
                 bool pickUp = qs == QUEST_STATUS_NONE && !bot->GetQuestRewardStatus(qId);
                 if (handIn || pickUp)
@@ -1378,6 +1379,8 @@ bool ChooseGoalAction::Execute(Event& event)
                             bestDist = d;
                         }
                     }
+                    directWhy = std::to_string(spots.size()) + " NPC spawns, nearest on this map " +
+                        (best ? std::to_string(uint32(bestDist)) + " yards (" + best->name + ")" : std::string("none"));
                     if (best && bestDist > INTERACTION_DISTANCE)
                     {
                         travelTarget->SetStatus(TravelStatus::TRAVEL_STATUS_NONE);
@@ -1410,7 +1413,8 @@ bool ChooseGoalAction::Execute(Event& event)
                 if (time(nullptr) - at >= MINUTE)
                 {
                     at = time(nullptr);
-                    sLog.outBasic("Silvermoon: %s queued quest %u (status %u): no goal found for it among %u candidates", bot->GetName(), qId, uint32(qs), uint32(goals.size()));
+                    sLog.outBasic("Silvermoon: %s queued quest %u (status %u): no goal found for it among %u candidates; direct: %s",
+                        bot->GetName(), qId, uint32(qs), uint32(goals.size()), directWhy.c_str());
                 }
             }
             if (!fitting.empty())
