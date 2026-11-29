@@ -5,6 +5,7 @@
 #include <mutex>
 #include <unordered_map>
 #include <cmath>
+#include <algorithm>
 #include <array>
 #include <deque>
 #include <vector>
@@ -200,6 +201,17 @@ std::string PolicyRotationBuffAction::Pick()
     {
         if (!(cond & 1))
             continue;
+        // 1.8.18b (S: "he's still stealthing while pathing to nodes - do a deeper dive"): THIS was the stealth
+        // all along. Chino's rotation has "Stealth: not active", and this out-of-combat step keeps every
+        // "not active" self-buff on the list up - so it re-stealthed him whenever stealth dropped, whatever the
+        // trip, errand or gather order (the stealth checks fixed in 1.8.7-1.8.17 only govern the rogue's own
+        // stealth step). Stealth-type spells are left to that step, which knows when sneaking makes sense.
+        {
+            std::string lower = spell;
+            std::transform(lower.begin(), lower.end(), lower.begin(), ::tolower);
+            if (lower == "stealth" || lower == "prowl" || lower == "shadowmeld" || lower == "vanish")
+                continue;
+        }
         uint32 id = AI_VALUE2(uint32, "spell id", spell);
         if (!id || !bot->HasSpell(id) || !IsPositiveSpell(id))
             continue;
