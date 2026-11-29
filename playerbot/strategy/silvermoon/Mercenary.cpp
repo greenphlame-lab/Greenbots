@@ -192,8 +192,21 @@ bool ai::SilvermoonMercCommand(Player* master, std::string const& param, std::st
         p << std::string(bot->GetName());
         p << uint32(0);
         master->GetSession()->HandleGroupInviteOpcode(p);
+        // 1.8.14 (S: "hire should immediately add them to the group, no invite necessary, transfer payment and
+        // summon the bot to me"): it takes the invite at once and is brought to you
+        if (bot->GetGroupInvite() && bot->GetPlayerbotAI())
+            bot->GetPlayerbotAI()->DoSpecificAction("accept invitation", Event(), true);
         sLog.outBasic("Silvermoon: %s hired %s (level %u) for %u copper an hour", master->GetName(), bot->GetName(), bot->GetLevel(), rate);
-        reply = "Paid " + Money(rate) + " to " + bot->GetName() + " for the first hour; invited.";
+        if (InMastersGroup(bot, master))
+        {
+            c.joined = true;
+            if (master->GetMap() && !bot->IsInCombat() && (bot->GetMapId() != master->GetMapId() || bot->GetDistance(master) > 20.0f))
+                bot->TeleportTo(master->GetMapId(), master->GetPositionX(), master->GetPositionY(), master->GetPositionZ(), master->GetOrientation());
+            bot->GetPlayerbotAI()->TellPlayer(master, "For " + Money(rate) + " an hour, I'm yours.");
+            reply = "Paid " + Money(rate) + " to " + bot->GetName() + " for the first hour; in your group and on the way to you.";
+        }
+        else
+            reply = "Paid " + Money(rate) + " to " + bot->GetName() + " for the first hour; waiting for it to join.";
     }
     else if (verb == "fire")
     {
@@ -257,9 +270,9 @@ void ai::SilvermoonMercTick()
                 c.joined = true;
                 Tell(master, c.name + " joined your group for " + Money(c.rate) + " an hour.");
                 bot->GetPlayerbotAI()->TellPlayer(master, "For " + Money(c.rate) + " an hour, I'm yours.");
-                // far off: it comes to you (a summon, like a meeting stone)
-                if (master->GetMap() && master->GetMap()->IsContinent() && !bot->IsInCombat() &&
-                    (bot->GetMapId() != master->GetMapId() || bot->GetDistance(master) > 300.0f))
+                // it comes to you (a summon, like a meeting stone)
+                if (master->GetMap() && !bot->IsInCombat() &&
+                    (bot->GetMapId() != master->GetMapId() || bot->GetDistance(master) > 20.0f))
                     bot->TeleportTo(master->GetMapId(), master->GetPositionX(), master->GetPositionY(), master->GetPositionZ(), master->GetOrientation());
             }
             else if (now - c.invitedAt > 90)
