@@ -2471,6 +2471,7 @@ void RandomPlayerbotMgr::SilvermoonUpdate(uint32 elapsed)
                             SilvermoonAwayTick(me);
                             SilvermoonInnBind(me);
                             SilvermoonLevelPass(me);   // "Level it" orders (Professions window)
+                            SilvermoonOwnQuickTick(me);   // 1.8.14: trail, queued hand-in, mail in passing, quest items
                             SilvermoonOwnIdleWatch(me);   // stood still with somewhere to go (1.7.2)
                             SilvermoonRoguePoisons(me);   // 1.8.1: your rogues too
                             SilvermoonBagVendorTrip(me);  // 1.8.3: "vendor when N bag slots free" policy
@@ -2652,6 +2653,8 @@ void RandomPlayerbotMgr::SilvermoonUpdate(uint32 elapsed)
             {
                 if (p && p->IsInWorld() && !p->IsBeingTeleported() && p->GetPlayerbotAI() && IsRandomBot(p))
                     SilvermoonFastProcessBot(p, p->GetPlayerbotAI(), p->GetGUIDLow());
+                else if (p && p->IsInWorld() && !p->IsBeingTeleported() && p->GetPlayerbotAI())
+                    SilvermoonOwnQuickTick(p);         // 1.8.14: your always-online alts
             });
         }
     }        // Phase 2a quest index, once (always loaded, used only with SilvermoonSpread = 1)
@@ -4217,6 +4220,83 @@ void RandomPlayerbotMgr::SilvermoonUpdate(uint32 elapsed)
 // "update" event comes round, every 1 to 25 minutes per bot, far too slow for stuck recovery
 // (3 checks 30 seconds apart) - it gave up on 1 stuck bot in an hour. SilvermoonUpdate calls this
 // for every bot every 10 seconds; each check keeps its own timer.
+// 1.8.14: your characters' quick checks, every 10 s - run for random bots in the fast pass and for your own
+// characters (always-online alts and the one you play on Auto) from the loops that cover them; the fast pass
+// alone skipped them (S: Guile "receive mail from mailbox" but didn't)
+static void SilvermoonMailInPassing(Player* player)
+{
+    PlayerbotAI* ai = player ? player->GetPlayerbotAI() : nullptr;
+    if (!ai)
+        return;
+    uint32 bot = player->GetGUIDLow();
+    // mail in passing (1.8.13, S: "how have we not ironed out mailbox logic"): 183 characters had returned
+    // auctions or sale money waiting, and a letter is only taken standing at a mailbox - which bots seldom
+    // chose to walk to. Any bot with such mail that comes within 40 yards of a mailbox (every auction house
+    // has one nearby) walks over and takes it. Checked once a minute.
+    {
+        static std::mutex mailLock;
+        static std::unordered_map<uint32, time_t> mailAt;
+        bool due = false;
+        {
+            std::lock_guard<std::mutex> guard(mailLock);
+            time_t& at = mailAt[bot];
+            if (time(nullptr) >= at)
+            {
+                at = time(nullptr) + MINUTE;
+                due = true;
+            }
+        }
+        if (due && ai && player->IsAlive() && !player->IsInCombat() && !player->IsTaxiFlying() && player->GetMailSize() &&
+            !sRandomPlayerbotMgr.GetEventValue(bot, "silvermoon_dungeon") && ai::SilvermoonHasPlayerMail(player))
+        {
+            GameObject* box = nullptr;
+            float best = 40.0f;
+            for (ObjectGuid const& g : ai->GetAiObjectContext()->GetValue<std::list<ObjectGuid>>("nearest game objects no los")->Get())
+                if (GameObject* go = ai->GetGameObject(g))
+                    if (go->GetGoType() == GAMEOBJECT_TYPE_MAILBOX && player->GetDistance(go) < best)
+                    {
+                        box = go;
+                        best = player->GetDistance(go);
+                    }
+            if (box)
+            {
+                if (best > INTERACTION_DISTANCE - 1.0f)
+                {
+                    player->GetMotionMaster()->MovePoint(0, box->GetPositionX(), box->GetPositionY(), box->GetPositionZ(), FORCED_MOVEMENT_RUN);
+                    std::lock_guard<std::mutex> guard(mailLock);
+                    mailAt[bot] = time(nullptr) + 8;          // check again once it's there
+                }
+                else
+                {
+                    uint32 before = player->GetMailSize();
+                    ai->DoSpecificAction("mail", Event("rpg action", "take"), true);
+                    sLog.outBasic("Silvermoon: %s took its mail at a mailbox in passing (%u letters, %u left)", player->GetName(), before, uint32(player->GetMailSize()));
+                }
+            }
+        }
+    }
+}
+
+static void SilvermoonOwnQuickTick(Player* player)
+{
+    if (!player || !player->IsInWorld() || !player->GetPlayerbotAI() || !ai::SilvermoonIsOwn(player))
+        return;
+    static std::mutex quickLock;
+    static std::unordered_map<uint32, time_t> quickAt;
+    {
+        std::lock_guard<std::mutex> guard(quickLock);
+        time_t& at = quickAt[player->GetGUIDLow()];
+        if (time(nullptr) < at + 3)
+            return;
+        at = time(nullptr);
+    }
+    ai::SilvermoonTrail(player);
+    SilvermoonQueueHandIn(player);
+    SilvermoonMailInPassing(player);
+    if (!sRandomPlayerbotMgr.GetEventValue(player->GetGUIDLow(), "silvermoon_dungeon"))
+        ai::SilvermoonUseQuestItems(player);
+}
+
 void RandomPlayerbotMgr::SilvermoonFastProcessBot(Player* player, PlayerbotAI* ai, uint32 bot)
 {
     // in-memory timers: event values write to the database on every set, too much at this rate
@@ -4307,52 +4387,7 @@ void RandomPlayerbotMgr::SilvermoonFastProcessBot(Player* player, PlayerbotAI* a
             SilvermoonRepairNearby(player);
         }
     }
-    // mail in passing (1.8.13, S: "how have we not ironed out mailbox logic"): 183 characters had returned
-    // auctions or sale money waiting, and a letter is only taken standing at a mailbox - which bots seldom
-    // chose to walk to. Any bot with such mail that comes within 40 yards of a mailbox (every auction house
-    // has one nearby) walks over and takes it. Checked once a minute.
-    {
-        static std::mutex mailLock;
-        static std::unordered_map<uint32, time_t> mailAt;
-        bool due = false;
-        {
-            std::lock_guard<std::mutex> guard(mailLock);
-            time_t& at = mailAt[bot];
-            if (time(nullptr) >= at)
-            {
-                at = time(nullptr) + MINUTE;
-                due = true;
-            }
-        }
-        if (due && ai && player->IsAlive() && !player->IsInCombat() && !player->IsTaxiFlying() && player->GetMailSize() &&
-            !GetEventValue(bot, "silvermoon_dungeon") && ai::SilvermoonHasPlayerMail(player))
-        {
-            GameObject* box = nullptr;
-            float best = 40.0f;
-            for (ObjectGuid const& g : ai->GetAiObjectContext()->GetValue<std::list<ObjectGuid>>("nearest game objects no los")->Get())
-                if (GameObject* go = ai->GetGameObject(g))
-                    if (go->GetGoType() == GAMEOBJECT_TYPE_MAILBOX && player->GetDistance(go) < best)
-                    {
-                        box = go;
-                        best = player->GetDistance(go);
-                    }
-            if (box)
-            {
-                if (best > INTERACTION_DISTANCE - 1.0f)
-                {
-                    player->GetMotionMaster()->MovePoint(0, box->GetPositionX(), box->GetPositionY(), box->GetPositionZ(), FORCED_MOVEMENT_RUN);
-                    std::lock_guard<std::mutex> guard(mailLock);
-                    mailAt[bot] = time(nullptr) + 8;          // check again once it's there
-                }
-                else
-                {
-                    uint32 before = player->GetMailSize();
-                    ai->DoSpecificAction("mail", Event("rpg action", "take"), true);
-                    sLog.outBasic("Silvermoon: %s took its mail at a mailbox in passing (%u letters, %u left)", player->GetName(), before, uint32(player->GetMailSize()));
-                }
-            }
-        }
-    }
+    SilvermoonMailInPassing(player);   // 1.8.13 (moved into its own function in 1.8.14)
     // duels (1.8.3, S: "bots dueling endlessly ... shouldn't go on forever"): a bots-only duel that's run 3
     // minutes ends with no winner (two healers, or two bots that can't hurt each other). Duels with a real
     // player are left alone.
