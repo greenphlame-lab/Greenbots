@@ -92,6 +92,18 @@ namespace ai
         }
     };
 
+    float SilvermoonGatherOrderFactor(uint32 guid, uint32 skill);   // Professions.cpp
+    // 1.8.14 (S: "Chino still occasionally stealthing while gather pathing for no reason"): between gather stops
+    // there's no trip for a moment, and a mob nearby (its grind target) made it stealth. On a Gather order
+    // (mining, herbs, skinning, fishing) a rogue doesn't stealth unless something attacks it.
+    inline bool SilvermoonGathering(Player* bot)
+    {
+        for (uint32 skill : { 186u, 182u, 393u, 356u })
+            if (SilvermoonGatherOrderFactor(bot->GetGUIDLow(), skill) > 1.0f)
+                return true;
+        return false;
+    }
+
     class RogueUnstealthTrigger : public BuffTrigger
     {
     public:
@@ -103,6 +115,8 @@ namespace ai
             {
                 if (!AI_VALUE(bool, "has attackers") && !AI_VALUE(bool, "has enemy player targets"))
                 {
+                    if (SilvermoonGathering(bot))
+                        return true;                       // 1.8.14: gathering - off it comes
                     // 1.8.7: on a trip, stealth comes off so it travels at full speed
                     {
                         TravelTarget* trip = AI_VALUE(TravelTarget*, "travel target");
@@ -155,6 +169,8 @@ namespace ai
             // between legs - any active trip short of the destination counts)
             if (!bot->InBattleGround())
             {
+                if (SilvermoonGathering(bot) && !AI_VALUE(bool, "has attackers"))
+                    return false;                  // 1.8.14: on a Gather order
                 TravelTarget* trip = AI_VALUE(TravelTarget*, "travel target");
                 if (trip->IsActive() && trip->GetStatus() != TravelStatus::TRAVEL_STATUS_WORK)
                     return false;
