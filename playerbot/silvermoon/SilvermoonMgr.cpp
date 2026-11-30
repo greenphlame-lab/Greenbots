@@ -1981,7 +1981,10 @@ static bool SilvermoonCraftPass(Player* bot, bool allowBuying)
             continue;
         // (1.8.11, S: "for alchemy give bots a nudge to check the AH - should be a lot of cheap herbs"):
         // skill-ups may spend 10% (was 3%)
-        uint32 budget = uint32(SilvermoonSpendMoney(bot) * (upgrade ? 0.20f : 0.10f));
+        // 1.8.21 (S: "master crafters should look on the AH IF they need the item to craft other items, e.g. a rod they
+        // have to buy from a blacksmith"): the materials for a tool its own recipes need (the Silver Rod, dust, essences
+        // and Shadowgem of a Runed Silver Rod) may take up to half a master crafter's spending money
+        uint32 budget = uint32(SilvermoonSpendMoney(bot) * (ownTool && SilvermoonIsMasterCrafter(bot->GetGUIDLow()) ? 0.50f : (upgrade ? 0.20f : 0.10f)));
         if (!budget)
             continue;
         // cheapest buyouts first, per missing material
