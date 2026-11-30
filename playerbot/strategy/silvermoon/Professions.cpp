@@ -970,7 +970,10 @@ void ai::SilvermoonLevelPass(Player* bot)
         if (crafted >= 60)
             break;
         uint32 skill = SkillOfSpell(spellId);
-        if (!skill || !skills.count(skill) || !ShouldCraftSpellValue::SpellGivesSkillUp(spellId, bot))
+        // 1.8.20 (S: yes to smelting - Aldrido, levelling Blacksmithing, carried 10 Copper Ore and no bars): a miner
+        // levelling Blacksmithing or Engineering smelts its ore into bars at a forge, skill-up or not
+        bool smelt = skill == SKILL_MINING && (skills.count(SKILL_BLACKSMITHING) || skills.count(SKILL_ENGINEERING));
+        if (!skill || (!smelt && (!skills.count(skill) || !ShouldCraftSpellValue::SpellGivesSkillUp(spellId, bot))))
             continue;
         SpellEntry const* spell = sServerFacade.LookupSpellInfo(spellId);
         if (!spell)

@@ -4269,12 +4269,120 @@ void RandomPlayerbotMgr::SilvermoonUpdate(uint32 elapsed)
 // 1.8.14: your characters' quick checks, every 10 s - run for random bots in the fast pass and for your own
 // characters (always-online alts and the one you play on Auto) from the loops that cover them; the fast pass
 // alone skipped them (S: Guile "receive mail from mailbox" but didn't)
+// 1.8.20 (S: "how were they not selling before? obviously they should hit the vendor when bags are full or in
+// rotation in town"): bots carried 392 gold of vendor value in their bags against 290 gold of cash. They did sell -
+// about 100 gold an hour at vendors - but only what the item rules called "vendor": anything marked for the auction
+// house waited for a deposit a broke bot couldn't pay, and gear and materials marked "for later" sat in the bags.
+// A random bot within 30 yards of a vendor, checked every 2 minutes, now walks over and sells: grey items; what the
+// rules already say to vendor; auction-house items whose deposit it can't pay; and, when it's short of money or its
+// bags are 75% full, white and green items held "for later" or of no use to it. Blues and better, quest items, tools,
+// bags, soul shards, what it will equip, and materials its professions use are kept.
+static bool SilvermoonSellInPassing(Player* player)
+{
+    PlayerbotAI* ai = player ? player->GetPlayerbotAI() : nullptr;
+    if (!ai || ai->IsRealPlayer() || ai::SilvermoonIsOwn(player) || !sRandomPlayerbotMgr.IsRandomBot(player) || ai->HasActivePlayerMaster())
+        return false;
+    static std::mutex sellLock;
+    static std::unordered_map<uint32, time_t> sellAt;
+    {
+        std::lock_guard<std::mutex> guard(sellLock);
+        time_t& at = sellAt[player->GetGUIDLow()];
+        if (time(nullptr) < at)
+            return false;
+        at = time(nullptr) + 2 * MINUTE;
+    }
+    if (!player->IsAlive() || player->IsInCombat() || player->IsTaxiFlying() || player->GetGroup() ||
+        sRandomPlayerbotMgr.SilvermoonDungeonOf(player->GetGUIDLow()))
+        return false;
+    AiObjectContext* context = ai->GetAiObjectContext();
+    Creature* vendor = nullptr;
+    float best = 30.0f;
+    for (ObjectGuid const& g : context->GetValue<std::list<ObjectGuid>>("nearest npcs")->Get())
+        if (Creature* c = player->GetMap()->GetCreature(g))
+            if (c->IsAlive() && c->HasFlag(UNIT_NPC_FLAGS, UNIT_NPC_FLAG_VENDOR) && !c->IsEnemy(player) && player->GetDistance(c) < best)
+            {
+                vendor = c;
+                best = player->GetDistance(c);
+            }
+    if (!vendor)
+        return false;
+    uint32 level = player->GetLevel();
+    bool broke = player->GetMoney() < level * level * 20;
+    uint32 freeSlots = 0, slots = 0;
+    for (uint8 slot = INVENTORY_SLOT_ITEM_START; slot < INVENTORY_SLOT_ITEM_END; ++slot, ++slots)
+        if (!player->GetItemByPos(INVENTORY_SLOT_BAG_0, slot))
+            ++freeSlots;
+    for (uint8 b = INVENTORY_SLOT_BAG_START; b < INVENTORY_SLOT_BAG_END; ++b)
+        if (Bag* bag = (Bag*)player->GetItemByPos(INVENTORY_SLOT_BAG_0, b))
+            if (!bag->GetProto() || bag->GetProto()->BagFamily == 0)
+            {
+                freeSlots += bag->GetFreeSlots();
+                slots += bag->GetBagSize();
+            }
+    bool full = freeSlots * 4 < slots;
+    bool tight = broke || full;
+    std::vector<Item*> toSell;
+    for (Item* item : ai->InventoryParseItems("all", IterateItemsMask::ITERATE_ITEMS_IN_BAGS))
+    {
+        ItemPrototype const* proto = item ? item->GetProto() : nullptr;
+        if (!proto || !proto->SellPrice || proto->Class == ITEM_CLASS_QUEST || proto->Bonding == BIND_QUEST_ITEM ||
+            proto->Class == ITEM_CLASS_CONTAINER || proto->Quality >= ITEM_QUALITY_RARE)
+            continue;
+        uint32 id = proto->ItemId;
+        if (id == 6948 || id == 2901 || id == 7005 || id == 5956 || id == 6219 || id == 6218 || id == 6265 ||
+            (proto->Class == ITEM_CLASS_WEAPON && proto->SubClass == ITEM_SUBCLASS_WEAPON_FISHING_POLE))
+            continue;
+        if (proto->Quality == ITEM_QUALITY_POOR)
+        {
+            toSell.push_back(item);
+            continue;
+        }
+        ItemUsage usage = context->GetValue<ItemUsage>("item usage", ItemQualifier(item).GetQualifier())->Get();
+        bool sell = usage == ItemUsage::ITEM_USAGE_VENDOR;
+        if ((usage == ItemUsage::ITEM_USAGE_AH || usage == ItemUsage::ITEM_USAGE_BROKEN_AH) &&
+            ItemUsageValue::GetAhDepositCost(proto, item->GetCount()) > player->GetMoney())
+            sell = true;
+        if (tight && proto->Quality <= ITEM_QUALITY_UNCOMMON &&
+            (usage == ItemUsage::ITEM_USAGE_BANK || usage == ItemUsage::ITEM_USAGE_NONE || usage == ItemUsage::ITEM_USAGE_BAD_EQUIP))
+            sell = true;
+        if (sell)
+            toSell.push_back(item);
+    }
+    if (toSell.empty())
+        return false;
+    if (best > INTERACTION_DISTANCE - 1.0f)
+    {
+        player->GetMotionMaster()->MovePoint(0, vendor->GetPositionX(), vendor->GetPositionY(), vendor->GetPositionZ(), FORCED_MOVEMENT_RUN);
+        std::lock_guard<std::mutex> guard(sellLock);
+        sellAt[player->GetGUIDLow()] = time(nullptr) + 8;    // sell once it's there
+        return true;
+    }
+    uint32 before = player->GetMoney();
+    uint32 sold = 0;
+    for (Item* item : toSell)
+    {
+        WorldPacket p;
+        p << vendor->GetObjectGuid() << item->GetObjectGuid() << uint32(item->GetCount());
+        player->GetSession()->HandleSellItemOpcode(p);
+        ++sold;
+    }
+    if (player->GetMoney() > before)
+    {
+        silvermoon::Ledger(silvermoon::LG_SELL) += player->GetMoney() - before;
+        sLog.outBasic("Silvermoon: %s sold %u items in passing at %s for %u copper (%s)", player->GetName(), sold, vendor->GetName(),
+            player->GetMoney() - before, broke ? "short of money" : (full ? "bags nearly full" : "junk"));
+    }
+    return true;
+}
+
 static void SilvermoonMailInPassing(Player* player)
 {
     PlayerbotAI* ai = player ? player->GetPlayerbotAI() : nullptr;
     if (!ai)
         return;
     uint32 bot = player->GetGUIDLow();
+    if (SilvermoonSellInPassing(player))
+        return;                          // walking to (or just sold at) a vendor: the mailbox waits for the next check
     // mail in passing (1.8.13, S: "how have we not ironed out mailbox logic"): 183 characters had returned
     // auctions or sale money waiting, and a letter is only taken standing at a mailbox - which bots seldom
     // chose to walk to. Any bot with such mail that comes within 40 yards of a mailbox (every auction house
@@ -4337,34 +4445,10 @@ static void SilvermoonMailInPassing(Player* player)
                             return free;
                         };
                         uint32 room = freeSlots();
+                        // 1.8.20 (S: how were they not selling): grey items used to be destroyed here to make room -
+                        // money thrown away. Now the bot goes to a vendor to sell up, and comes back for the rest.
                         if (incoming > room)
-                        {
-                            std::vector<std::pair<uint32, Item*>> junk;
-                            for (uint8 slot = INVENTORY_SLOT_ITEM_START; slot < INVENTORY_SLOT_ITEM_END; ++slot)
-                                if (Item* it = player->GetItemByPos(INVENTORY_SLOT_BAG_0, slot))
-                                    if (it->GetProto()->Quality == ITEM_QUALITY_POOR)
-                                        junk.push_back({ it->GetProto()->SellPrice * it->GetCount(), it });
-                            for (uint8 b = INVENTORY_SLOT_BAG_START; b < INVENTORY_SLOT_BAG_END; ++b)
-                                if (Bag* bag = (Bag*)player->GetItemByPos(INVENTORY_SLOT_BAG_0, b))
-                                    for (uint32 j = 0; j < bag->GetBagSize(); ++j)
-                                        if (Item* it = bag->GetItemByPos(j))
-                                            if (it->GetProto()->Quality == ITEM_QUALITY_POOR)
-                                                junk.push_back({ it->GetProto()->SellPrice * it->GetCount(), it });
-                            std::sort(junk.begin(), junk.end(), [](auto const& x, auto const& y) { return x.first < y.first; });
-                            uint32 dropped = 0;
-                            for (auto const& [value, it] : junk)
-                            {
-                                if (incoming <= room)
-                                    break;
-                                player->DestroyItem(it->GetBagSlot(), it->GetSlot(), true);
-                                ++room;
-                                ++dropped;
-                            }
-                            if (dropped)
-                                sLog.outBasic("Silvermoon: %s threw out %u grey items to make room for its mail", player->GetName(), dropped);
-                            if (incoming > room)
-                                ai::SilvermoonBrainGoOrder(player, UNIT_NPC_FLAG_VENDOR, "a vendor (to make room for its mail)");
-                        }
+                            ai::SilvermoonBrainGoOrder(player, UNIT_NPC_FLAG_VENDOR, "a vendor (to make room for its mail)");
                     }
                     ai->DoSpecificAction("mail", Event("rpg action", "take"), true);
                     sLog.outBasic("Silvermoon: %s took its mail at a mailbox in passing (%u letters, %u left)", player->GetName(), before, uint32(player->GetMailSize()));
