@@ -1122,6 +1122,27 @@ void ai::SilvermoonLevelPass(Player* bot)
         break;                       // nothing more it can make right now
     }
     // nothing to craft right now and a vendor material is missing: go to a vendor that sells it
+    // 1.8.26 (S: status check - Doorknob flew between Hillsbrad and Ironforge 11 times in 5 hours "for Lesser Magic
+    // Essence" and went from 44 silver to nothing): one trip per material every 2 hours, and only with the money to
+    // buy a lot of it on top of the flight
+    if (!crafted && wantItem && !goingSomewhere)
+    {
+        static std::mutex wantLock;
+        static std::map<std::pair<uint32, uint32>, time_t> wantAt;
+        ItemPrototype const* wp = sObjectMgr.GetItemPrototype(wantItem);
+        bool skip = !wp || bot->GetMoney() < wp->BuyPrice * 2 + 500;
+        if (!skip)
+        {
+            std::lock_guard<std::mutex> guard(wantLock);
+            time_t& t = wantAt[{ bot->GetGUIDLow(), wantItem }];
+            if (time(nullptr) - t < 2 * HOUR)
+                skip = true;
+            else
+                t = time(nullptr);
+        }
+        if (skip)
+            wantItem = 0;
+    }
     if (!crafted && wantItem && !goingSomewhere)
     {
         ItemPrototype const* rp = sObjectMgr.GetItemPrototype(wantItem);
