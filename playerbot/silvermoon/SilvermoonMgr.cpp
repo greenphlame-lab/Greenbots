@@ -2061,7 +2061,33 @@ static bool SilvermoonCraftPass(Player* bot, bool allowBuying)
             if (got < need.second)
                 covered = false;
         }
-        if (!covered || total > budget || total > SilvermoonSpendMoney(bot))
+        // 1.8.23 (S: "why hasn't Doorknob bought my rod yet"): a tool's materials are bought piece by piece - her
+        // side's AH had the Silver Rods but no Greater Magic Essence, and "all or nothing" bought none of it
+        if (ownTool && (!covered || total > budget || total > SilvermoonSpendMoney(bot)))
+        {
+            uint32 cap = std::min<uint32>(budget, SilvermoonSpendMoney(bot)), kept = 0;
+            std::vector<AuctionEntry*> fit;
+            for (AuctionEntry* a : picks)
+                if (kept + a->buyout <= cap)
+                {
+                    fit.push_back(a);
+                    kept += a->buyout;
+                }
+            std::vector<std::pair<uint32, uint32>> vendorFit;
+            for (auto const& v : fromVendor)
+                if (ItemPrototype const* vp = sObjectMgr.GetItemPrototype(v.first))
+                    if (kept + vp->BuyPrice * v.second <= cap)
+                    {
+                        vendorFit.push_back(v);
+                        kept += vp->BuyPrice * v.second;
+                    }
+            picks = fit;
+            fromVendor = vendorFit;
+            total = kept;
+            if (picks.empty() && fromVendor.empty())
+                continue;
+        }
+        else if (!covered || total > budget || total > SilvermoonSpendMoney(bot))
             continue;
         for (auto const& [item, lots] : fromVendor)
         {
@@ -4615,6 +4641,27 @@ void RandomPlayerbotMgr::SilvermoonFastProcessBot(Player* player, PlayerbotAI* a
     }
     if (!GetEventValue(bot, "silvermoon_dungeon"))
         SilvermoonAlchemyShoppingTrip(player);   // 1.8.11: alchemists well behind shop for herbs
+    // 1.8.23 (S: "why hasn't Doorknob bought my rod yet" - she was questing in Hillsbrad, and a master crafter only shops
+    // the AH and learns recipes in a capital): every 2 hours, out of a capital, a master crafter heads to its faction's
+    // auction house, where the craft pass then buys materials and the trainer pass teaches recipes
+    if (!GetEventValue(bot, "silvermoon_dungeon") && SilvermoonIsMasterCrafter(bot) && player->IsAlive() && !player->IsInCombat() &&
+        !player->GetGroup() && !player->HasFlag(PLAYER_FLAGS, PLAYER_FLAGS_RESTING))
+    {
+        static std::mutex mcLock;
+        static std::unordered_map<uint32, time_t> mcTrip;
+        bool go = false;
+        {
+            std::lock_guard<std::mutex> guard(mcLock);
+            time_t& t = mcTrip[bot];
+            if (time(nullptr) - t >= 2 * HOUR)
+            {
+                t = time(nullptr);
+                go = true;
+            }
+        }
+        if (go && ai::SilvermoonBrainGoOrder(player, UNIT_NPC_FLAG_AUCTIONEER, "the auction house (materials and recipes for its profession)"))
+            sLog.outBasic("Silvermoon: master crafter %s heads to the auction house for materials and recipes", player->GetName());
+    }
     // crafting in the field (1.8.4, S: "give me something measurable" - craft skills barely moved: Alchemy
     // averaged 4 across 245 bots, 17 crafts by 12 bots in 3 hours): the craft pass only ran while resting
     // in a town, and random bots rarely rest there. Now also every 20 minutes anywhere, out of combat,
