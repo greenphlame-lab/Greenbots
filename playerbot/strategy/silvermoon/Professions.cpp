@@ -989,6 +989,26 @@ void ai::SilvermoonLevelPass(Player* bot)
         // 1.8.20 (S: yes to smelting - Aldrido, levelling Blacksmithing, carried 10 Copper Ore and no bars): a miner
         // levelling Blacksmithing or Engineering smelts its ore into bars at a forge, skill-up or not
         bool smelt = skill == SKILL_MINING && (skills.count(SKILL_BLACKSMITHING) || skills.count(SKILL_ENGINEERING));
+        // 1.8.26 (S: "fix crafting" - Aldrido cast Copper Bar 105 times and Hexxa Tin Bar 53 in 95 minutes, with no
+        // Blacksmithing skill-ups): smelting only for bars a skill-up recipe it's levelling needs, up to 3 recipes' worth
+        if (smelt)
+        {
+            SpellEntry const* ss = sServerFacade.LookupSpellInfo(spellId);
+            uint32 bar = ss && ss->Effect[0] == SPELL_EFFECT_CREATE_ITEM ? ss->EffectItemType[0] : 0;
+            uint32 need = 0;
+            for (uint32 other : spells)
+            {
+                uint32 os = SkillOfSpell(other);
+                if (!bar || other == spellId || !os || os == SKILL_MINING || !skills.count(os) || !ShouldCraftSpellValue::SpellGivesSkillUp(other, bot))
+                    continue;
+                if (SpellEntry const* oe = sServerFacade.LookupSpellInfo(other))
+                    for (uint8 r = 0; r < MAX_SPELL_REAGENTS; ++r)
+                        if (oe->Reagent[r] > 0 && uint32(oe->Reagent[r]) == bar)
+                            need = std::max<uint32>(need, oe->ReagentCount[r] * 3);
+            }
+            if (!need || bot->GetItemCount(bar) >= need)
+                smelt = false;
+        }
         if (!skill || (!smelt && (!skills.count(skill) || !ShouldCraftSpellValue::SpellGivesSkillUp(spellId, bot))))
             continue;
         SpellEntry const* spell = sServerFacade.LookupSpellInfo(spellId);

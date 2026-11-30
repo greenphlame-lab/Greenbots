@@ -89,6 +89,8 @@ uint32_t ai::SilvermoonBagSellValue(Player* bot)
     return total;
 }
 
+bool SilvermoonMasterCrafterGuid(uint32 guid);   // SilvermoonMgr.cpp (1.8.26)
+
 bool ai::SilvermoonCashOut(Player* bot)
 {
     std::lock_guard<std::mutex> guard(recoveryLock);
@@ -190,6 +192,10 @@ void ai::SilvermoonRecoveryTick(Player* bot)
         // only for a bot that isn't levelling well right now anyway (S, 1.6.22): struggling, or with
         // resurrection sickness - or broke with nothing to sell
         bool idleAnyway = SilvermoonStruggling(guid) || bot->HasAura(15007) || brokeNoLoot;
+        // 1.8.26 (S: "fix crafting" - Aldrido, a master crafter, kept leaving the forge for Mining catch-up sessions):
+        // master crafters skip them; their job is the profession
+        if (due && SilvermoonMasterCrafterGuid(guid))
+            due = false;
         if (due && alive && idleAnyway && (!cashOut || brokeNoLoot) && !bot->GetGroup() && !bot->IsInCombat() && !SilvermoonCatchUpSkill(guid))
         {
             uint32 target = brokeNoLoot ? 300 : SilvermoonGatherMilestone(bot->GetLevel());

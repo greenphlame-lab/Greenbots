@@ -1324,6 +1324,9 @@ static bool SilvermoonIsMasterCrafter(uint32 guid, uint32* skill = nullptr)
     return true;
 }
 
+// 1.8.26: for Recovery.cpp (master crafters skip gather catch-up sessions)
+bool SilvermoonMasterCrafterGuid(uint32 guid) { return SilvermoonIsMasterCrafter(guid); }
+
 static bool SilvermoonRefreshMasterCrafters()
 {
     {

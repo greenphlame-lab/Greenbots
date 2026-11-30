@@ -29,6 +29,11 @@ static bool SilvermoonSwingAllowed(uint32 bot, uint32 node)
 {
     std::lock_guard<std::mutex> guard(g_swingLock);
     time_t now = time(nullptr);
+    {
+        auto blocked = g_nodeBlocked.find({ bot, node });
+        if (blocked != g_nodeBlocked.end() && now < blocked->second)
+            return true;     // 1.8.26: already given up on - the caller below skips it without counting or logging again
+    }
     auto& entry = g_swings[{ bot, node }];
     if (now - entry.second > 3 * MINUTE)
         entry = { 0, now };
@@ -177,6 +182,12 @@ bool OpenLootAction::DoLoot(LootObject& lootObject)
         // Silvermoon 1.8.18 (S: "concerned he's not mining the node fully"): your characters log each swing -
         // the node, their skill, and the node's state - so a vein left half-mined or a swing without a skill-up
         // shows in the log
+        if (go && SilvermoonNodeBlocked(bot->GetGUIDLow(), go->GetGUIDLow()))
+        {
+            AI_VALUE(LootObjectStack*, "available loot")->Remove(lootObject.guid);
+            RESET_AI_VALUE(LootObject, "loot target");
+            return false;
+        }
         if (go && !SilvermoonSwingAllowed(bot->GetGUIDLow(), go->GetGUIDLow()))
         {
             sLog.outBasic("Silvermoon: %s gives up on %s after 5 swings (left alone for 10 minutes)", bot->GetName(), go->GetGOInfo()->name);
