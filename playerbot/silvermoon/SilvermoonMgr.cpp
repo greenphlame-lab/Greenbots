@@ -4117,7 +4117,7 @@ void RandomPlayerbotMgr::SilvermoonUpdate(uint32 elapsed)
                     {
                         if (!p || !p->IsInWorld() || !p->IsAlive() || p->IsInCombat() || p->IsTaxiFlying() || p->IsBeingTeleported() ||
                             !IsRandomBot(p) || !p->GetPlayerbotAI() || p->GetPlayerbotAI()->HasRealPlayerMaster() ||
-                            GetEventValue(p->GetGUIDLow(), "silvermoon_dungeon") || !p->GetMap() || !p->GetMap()->IsContinent() || p->GetMoney() < 100)
+                            GetEventValue(p->GetGUIDLow(), "silvermoon_dungeon") || !p->GetMap() || !p->GetMap()->IsContinent())
                             return;
                         uint32 broken = 0;
                         for (uint8 slot = EQUIPMENT_SLOT_START; slot < EQUIPMENT_SLOT_END; ++slot)
@@ -4148,7 +4148,11 @@ void RandomPlayerbotMgr::SilvermoonUpdate(uint32 elapsed)
                             p->GetHomebindLocation(hx, hy, hz, hmap);
                             uint32 homeZone = sTerrainMgr.GetZoneId(hmap, hx, hy, hz);
                             uint32 lvl = p->GetLevel();
-                            bool canPay = p->GetMoney() >= 25u * lvl * lvl;   // a full repair at this level, roughly
+                            // 1.8.20 (S: "check why bots dying" - 26% of worn gear was broken, and level 25s died to
+                            // level 15 gnolls): what its bags would fetch at the inn's vendor counts towards the repair -
+                            // it sells up there (sell in passing) and repairs - instead of wandering off still broken
+                            uint32 repairCost = std::min<uint32>(SilvermoonRepairReserve(p), 25u * lvl * lvl);
+                            bool canPay = p->GetMoney() + SilvermoonBagSellValue(p) >= repairCost;
                             bool homeSafe = SilvermoonZonePvpDeaths(homeZone) < 40 && homeZone != SilvermoonAvoidedZone(guid);
                             if (!canPay || !homeSafe)
                             {

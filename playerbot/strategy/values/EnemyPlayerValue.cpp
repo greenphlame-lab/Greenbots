@@ -1,5 +1,8 @@
 
 #include "playerbot/playerbot.h"
+#include "Grids/GridNotifiers.h"
+#include "Grids/GridNotifiersImpl.h"
+#include "Grids/CellImpl.h"
 #include "EnemyPlayerValue.h"
 #include "TargetValue.h"
 
@@ -64,6 +67,20 @@ bool EnemyPlayersValue::IsValid(Unit* target, Player* player)
             if (!IsReachable(target, player))
             {
                 return false;
+            }
+
+            // Silvermoon 1.8.20 (S: "check why bots dying" - Southshore Guards and Astranaar Sentinels killed about
+            // 160 raiding bots in 3 hours): a random bot doesn't pick a fight with a player who stands within 40
+            // yards of a town guard hostile to it - unless that player is already attacking it
+            if (player && player->GetPlayerbotAI() && !player->GetPlayerbotAI()->IsRealPlayer() && enemyPlayer->GetVictim() != player)
+            {
+                std::list<Unit*> near;
+                MaNGOS::AnyUnitInObjectRangeCheck check(enemyPlayer, 40.0f);
+                MaNGOS::UnitListSearcher<MaNGOS::AnyUnitInObjectRangeCheck> searcher(near, check);
+                Cell::VisitAllObjects(enemyPlayer, searcher, 40.0f);
+                for (Unit* u : near)
+                    if (u->GetTypeId() == TYPEID_UNIT && u->IsAlive() && ((Creature*)u)->IsGuard() && u->CanAttack(player))
+                        return false;
             }
 
             /*
