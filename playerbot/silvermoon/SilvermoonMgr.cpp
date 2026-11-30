@@ -397,6 +397,7 @@ static void SilvermoonFixProfessions(Player* bot)
 // Alliance 20s to Southshore (Hillsbrad: Horde-heavy, an Alliance 32-39 hub here) with Redridge
 // quests still open. Now: the inn of the nearest own-faction hub the bot is 2+ levels into (same
 // continent first). Returns false when none fits, and the caller falls back to the stock teleport.
+static bool SilvermoonIsMasterCrafter(uint32 guid, uint32* skill);   // below (1.8.26)
 static bool SilvermoonHubTeleport(Player* bot)
 {
     // never your own characters (S: Mommy was teleported to Tirisfal and then Hillsbrad)
@@ -408,6 +409,26 @@ static bool SilvermoonHubTeleport(Player* bot)
     WorldPosition here(bot);
     silvermoon::Hub const* best = nullptr;
     float bestDist = 0.0f;
+    // 1.8.26 (S: "fix Doorknob pathing" - her trips to Ironforge kept failing and each failure sent her back to a
+    // Hillsbrad quest hub, 11 times in 5 hours): a master crafter's home is a capital - it goes to the inn of
+    // Ironforge or Stormwind (Alliance, the nearer one) or Orgrimmar (Horde) instead of a questing hub
+    if (SilvermoonIsMasterCrafter(bot->GetGUIDLow(), nullptr))
+    {
+        float cx, cy, cz;
+        uint32 cmap;
+        if (alliance)
+        {
+            bool ironforge = here.getMapId() == 0 && here.getY() < 0.0f && here.getX() > -6500.0f;   // closer to Dun Morogh
+            cmap = 0;
+            cx = ironforge ? -4840.67f : -8867.79f; cy = ironforge ? -857.09f : 673.67f; cz = ironforge ? 502.0f : 98.0f;
+        }
+        else
+        {
+            cmap = 1; cx = 1633.99f; cy = -4439.37f; cz = 15.52f;
+        }
+        sLog.outBasic("Silvermoon: master crafter %s (level %u) sent to its capital's inn", bot->GetName(), bot->GetLevel());
+        return bot->TeleportTo(cmap, cx, cy, cz, bot->GetOrientation());
+    }
     for (silvermoon::Hub const& h : silvermoon::Hubs::All())
     {
         if (!(h.side == 3 || h.side == (alliance ? 1 : 2)))

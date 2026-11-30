@@ -348,6 +348,15 @@ uint32 FreeMoneyForValue::Calculate()
 
     uint32 savedMoney = AI_VALUE2(uint32, "total money needed for", getQualifier()) - AI_VALUE2(uint32, "money needed for", getQualifier());
 
+    // Silvermoon 1.8.26 (S: "examine AH gear buying" - 1 green-or-better sale in 12 hours with 180 listed, at 1.75x vendor):
+    // gear money came after the reserve for every untrained class spell, several gold by level 30, so a bot with
+    // 30-50 silver had none for gear. A gear upgrade now only waits for repairs, food and ammo; spells are bought
+    // at the trainer when it gets there.
+    if (NeedMoneyFor(stoi(getQualifier())) == NeedMoneyFor::gear)
+        savedMoney = AI_VALUE2(uint32, "money needed for", (uint32)NeedMoneyFor::repair) +
+            AI_VALUE2(uint32, "money needed for", (uint32)NeedMoneyFor::consumables) +
+            AI_VALUE2(uint32, "money needed for", (uint32)NeedMoneyFor::ammo);
+
     if (savedMoney > money)
         return 0;
 
