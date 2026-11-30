@@ -4399,7 +4399,8 @@ static bool SilvermoonSellInPassing(Player* player)
         time_t& at = sellAt[player->GetGUIDLow()];
         if (time(nullptr) < at)
             return false;
-        at = time(nullptr) + 2 * MINUTE;
+        // 1.8.25: on a trip (to a vendor, say) every 15 seconds, so it sells in the 45 seconds it waits there
+        at = time(nullptr) + (ai::SilvermoonGoActive(player) ? 15 : 2 * MINUTE);
     }
     if (!player->IsAlive() || player->IsInCombat() || player->IsTaxiFlying() || player->GetGroup() ||
         sRandomPlayerbotMgr.SilvermoonDungeonOf(player->GetGUIDLow()))
@@ -4439,7 +4440,40 @@ static bool SilvermoonSellInPassing(Player* player)
             }
     }
     if (!vendor)
+    {
+        // 1.8.25 (S: "analyze the grey selling logic and vendor trips again - more robust fix"): overnight, 4,024 sales
+        // came only from bots that happened to be within 150 yards of a vendor; the 394 bots out questing carried 31
+        // gold of greys between them (Twege 1.65 gold, 10 greys, in Thousand Needles). Now a bot whose greys are worth
+        // a real sum for its level, or whose bags are 75% full, is sent to the nearest vendor anywhere (a go order,
+        // like a material trip) at most every 30 minutes; once it's within reach the pass above sells everything due
+        uint32 greyValue = 0, greyCount = 0;
+        for (Item* item : ai->InventoryParseItems("all", IterateItemsMask::ITERATE_ITEMS_IN_BAGS))
+            if (item && item->GetProto() && item->GetProto()->Quality == ITEM_QUALITY_POOR && item->GetProto()->SellPrice)
+            {
+                greyValue += item->GetProto()->SellPrice * item->GetCount();
+                ++greyCount;
+            }
+        bool worthTrip = full || greyCount >= 8 || greyValue >= std::max<uint32>(2000, level * level * 5) || (broke && greyCount >= 3);
+        if (worthTrip && !player->IsTaxiFlying())
+        {
+            static std::mutex tripLock;
+            static std::unordered_map<uint32, time_t> tripAt;
+            bool go = false;
+            {
+                std::lock_guard<std::mutex> guard(tripLock);
+                time_t& t = tripAt[player->GetGUIDLow()];
+                if (time(nullptr) - t >= 30 * MINUTE)
+                {
+                    t = time(nullptr);
+                    go = true;
+                }
+            }
+            if (go && ai::SilvermoonBrainGoOrder(player, UNIT_NPC_FLAG_VENDOR, "a vendor (to sell its junk)"))
+                sLog.outBasic("Silvermoon: %s heads to a vendor to sell (%u greys worth %u copper, bags %s, %s)", player->GetName(), greyCount,
+                    greyValue, full ? "nearly full" : "fine", broke ? "short of money" : "money fine");
+        }
         return false;
+    }
     std::vector<Item*> toSell;
     for (Item* item : ai->InventoryParseItems("all", IterateItemsMask::ITERATE_ITEMS_IN_BAGS))
     {
