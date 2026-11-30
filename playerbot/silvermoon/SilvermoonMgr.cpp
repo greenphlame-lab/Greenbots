@@ -4791,6 +4791,39 @@ void RandomPlayerbotMgr::SilvermoonFastProcessBot(Player* player, PlayerbotAI* a
             SilvermoonRepairNearby(player);
         }
     }
+    // 1.8.28 (S: "analyze melee users and get them on a path to earning gold and succeeding at questing"): melee
+    // bots were the poorest (21 silver against 40) and finished the fewest quests; 31% of their worn gear was broken
+    // against 16% for the rest, and 28% of online warriors and 27% of rogues had a broken main hand - no weapon
+    // damage, so half their deaths were to mobs 3+ levels below them (level 25s to Redridge gnolls). The broken-gear
+    // trip only came after 20 minutes. A warrior, rogue, paladin or shaman whose main hand is broken or under 15%
+    // now heads straight to the nearest repairer (selling junk on the way when it's short), at most every 30 minutes
+    if (repairDue && IsRandomBot(player) && player->IsAlive() && !player->IsInCombat() && !player->GetGroup() && !SilvermoonDungeonOf(bot) &&
+        (player->getClass() == CLASS_WARRIOR || player->getClass() == CLASS_ROGUE || player->getClass() == CLASS_PALADIN || player->getClass() == CLASS_SHAMAN))
+        if (Item* weapon = player->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_MAINHAND))
+        {
+            uint32 maxDur = weapon->GetUInt32Value(ITEM_FIELD_MAXDURABILITY), dur = weapon->GetUInt32Value(ITEM_FIELD_DURABILITY);
+            // a repairer within 60 yards (in town too, where the field repair above doesn't run): repair right here
+            if (maxDur && dur * 100 < maxDur * 15 && player->GetMoney() && SilvermoonRepairNearby(player))
+                dur = weapon->GetUInt32Value(ITEM_FIELD_DURABILITY);
+            if (maxDur && dur * 100 < maxDur * 15 && player->GetMoney() + SilvermoonBagSellValue(player) >= 100)
+            {
+                static std::mutex weaponLock;
+                static std::unordered_map<uint32, time_t> weaponTrip;
+                bool go = false;
+                {
+                    std::lock_guard<std::mutex> guard(weaponLock);
+                    time_t& t = weaponTrip[bot];
+                    if (time(nullptr) - t >= 30 * MINUTE)
+                    {
+                        t = time(nullptr);
+                        go = true;
+                    }
+                }
+                if (go && ai::SilvermoonBrainGoOrder(player, UNIT_NPC_FLAG_REPAIR, "a repairer (its weapon is broken)"))
+                    sLog.outBasic("Silvermoon: %s (level %u, class %u) heads to a repairer: its weapon is at %u of %u", player->GetName(),
+                        player->GetLevel(), player->getClass(), dur, maxDur);
+            }
+        }
     SilvermoonMailInPassing(player);   // 1.8.13 (moved into its own function in 1.8.14)
     // duels (1.8.3, S: "bots dueling endlessly ... shouldn't go on forever"): a bots-only duel that's run 3
     // minutes ends with no winner (two healers, or two bots that can't hurt each other). Duels with a real
