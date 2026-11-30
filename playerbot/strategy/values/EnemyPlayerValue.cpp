@@ -69,6 +69,18 @@ bool EnemyPlayersValue::IsValid(Unit* target, Player* player)
                 return false;
             }
 
+            // Silvermoon 1.8.20 (S: "tone down bot world PvP - still happen within level and close proximity, but lower
+            // priority targets for now"): bot-on-bot world PvP was about 23% of all bot deaths. A random bot now only
+            // goes for another bot within 3 levels of it and 20 yards away - or one that's attacking it. Real players
+            // are judged as before.
+            if (player && player->GetPlayerbotAI() && !player->GetPlayerbotAI()->IsRealPlayer() && enemyPlayer->GetVictim() != player &&
+                enemyPlayer->GetPlayerbotAI() && !enemyPlayer->GetPlayerbotAI()->IsRealPlayer() && !player->InBattleGround())
+            {
+                int32 gap = int32(enemyPlayer->GetLevel()) - int32(player->GetLevel());
+                if (gap > 3 || gap < -3 || !player->IsWithinDist(enemyPlayer, 20.0f, false))
+                    return false;
+            }
+
             // Silvermoon 1.8.20 (S: "check why bots dying" - Southshore Guards and Astranaar Sentinels killed about
             // 160 raiding bots in 3 hours): a random bot doesn't pick a fight with a player who stands within 40
             // yards of a town guard hostile to it - unless that player is already attacking it
