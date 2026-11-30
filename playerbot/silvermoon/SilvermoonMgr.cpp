@@ -4679,6 +4679,36 @@ void RandomPlayerbotMgr::SilvermoonFastProcessBot(Player* player, PlayerbotAI* a
                     }
                 }
             }
+            // 1.8.20 (S: "when bots die to the same outcome 3 times in a row they should reassess"): the last three
+            // deaths all to the same kind of mob, or all to players - the bot drops what it was doing, counts as
+            // struggling for 2 hours (its next hubs and quests are 4 levels easier) and looks for another zone
+            if (check.first)
+                if (auto last = CharacterDatabase.PQuery("SELECT killer_entry, killer_is_player FROM silvermoon_deaths WHERE guid = %u ORDER BY id DESC LIMIT 3", bot))
+                {
+                    uint32 rows = 0, entry0 = 0, pvp = 0;
+                    bool same = true;
+                    do
+                    {
+                        uint32 entry = last->Fetch()[0].GetUInt32();
+                        bool byPlayer = last->Fetch()[1].GetUInt32() != 0;
+                        if (!rows)
+                            entry0 = entry;
+                        else if (entry != entry0)
+                            same = false;
+                        pvp += byPlayer ? 1 : 0;
+                        ++rows;
+                    } while (last->NextRow());
+                    bool allPvp = rows == 3 && pvp == 3;
+                    if (rows == 3 && (allPvp || (same && entry0)))
+                    {
+                        CreatureInfo const* ci = entry0 ? sObjectMgr.GetCreatureTemplate(entry0) : nullptr;
+                        sLog.outBasic("Silvermoon: bot %s died to %s three times in a row - reassessing (easier quests and zone for 2 hours)",
+                            player->GetName(), allPvp ? "players" : (ci ? ci->Name : "the same mob"));
+                        SilvermoonMarkStruggling(bot);
+                        SilvermoonWantRelocate(bot);
+                        if (TravelTarget* target = ai->GetAiObjectContext()->GetValue<TravelTarget*>("travel target")->Get())
+                            target->SetStatus(TravelStatus::TRAVEL_STATUS_EXPIRED);                    }
+                }
             if (check.first)
                 if (auto result = CharacterDatabase.PQuery("SELECT killer_is_player FROM silvermoon_deaths WHERE guid = %u AND ts >= %u ORDER BY id DESC LIMIT 1",
                     bot, uint32(check.first) - 5))
