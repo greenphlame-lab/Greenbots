@@ -334,6 +334,7 @@ bool AddGatheringLootAction::AddLoot(Player* requester, ObjectGuid guid)
     // Silvermoon 1.8.14 (S: "Chino still pathing inside caves on gather"): the node scan sees through rock,
     // so nodes deep in a mob den were picked up in passing - the same den check as the gather routes applies
     if (loot.skillId && (loot.skillId == SKILL_MINING || loot.skillId == SKILL_HERBALISM) &&
+        !bot->GetMap()->GetTerrain()->IsOutdoors(wo->GetPositionX(), wo->GetPositionY(), wo->GetPositionZ()) &&   // 1.8.25 (S: Chino walked past a visible copper vein): only nodes indoors (caves) get the den check; outdoors the live-mob check below decides
         SilvermoonNodeGuard(bot, wo->GetPositionX(), wo->GetPositionY(), wo->GetPositionZ()) >= 3)
         return false;
 

@@ -453,7 +453,7 @@ namespace
                 for (MobSpawn const& m : cell->second)
                 {
                     float dx = m.x - x, dy = m.y - y;
-                    if (dx * dx + dy * dy > 35.0f * 35.0f || std::fabs(m.z - z) > 15.0f || m.maxLevel <= grey)   // (1.8.14: was 25/12)
+                    if (dx * dx + dy * dy > 25.0f * 25.0f || std::fabs(m.z - z) > 15.0f || m.maxLevel <= grey)   // (1.8.14: was 25/12; 35 in 1.8.14-1.8.24)
                         continue;
                     FactionTemplateEntry const* ft = sFactionTemplateStore.LookupEntry(m.faction);
                     if (!ft || !ft->IsHostileTo(*mine))
@@ -570,7 +570,7 @@ bool ai::SilvermoonGatherRouteNext(Player* bot, WorldPosition& next, uint32& ind
                 continue;
             if (!remote && sTerrainMgr.GetZoneId(s.map, s.x, s.y, s.z) != zone)
                 continue;
-            if (GuardedBy(bot, s.x, s.y, s.z) >= 3)
+            if (GuardedBy(bot, s.x, s.y, s.z) >= 4)   // 1.8.25: was 3 within 35 yards - open-field veins with a few wolves about were skipped
                 continue;                                  // a mob den or cave (1.8.13)
             WorldPosition p(s.map, s.x, s.y, s.z);
             bool dup = false;
