@@ -4619,7 +4619,11 @@ static void SilvermoonOwnQuickTick(Player* player)
     // loot opens on your client, and the bot's own pick-up step then had no right to it ("trying to open a loot
     // without credential"). While a node's (or chest's) loot is open, your character takes it here - as it
     // already did for its own kills since 1.8.4.
-    if (false && player->GetPlayerbotAI()->IsRealPlayer() && player->GetLootGuid().IsGameObject())   // 1.8.19: off - see PlayerbotAI.cpp
+    // 1.8.26 (S: "Chino mining a node but not getting anything from it" - 10 swings at one Copper Vein, each loot window
+    // left open on your client, his own pick-up refused "without credential", and Lianne locked out of the vein too):
+    // back on. It was switched off in 1.8.19 as a suspect for the bag-save crashes, but the same crash came back at
+    // 7:32 PM without it, so it wasn't the cause.
+    if (player->GetPlayerbotAI()->IsRealPlayer() && player->GetLootGuid().IsGameObject())
         if (Loot* loot = sLootMgr.GetLoot(player))
         {
             WorldPacket money(CMSG_LOOT_MONEY, 0);
