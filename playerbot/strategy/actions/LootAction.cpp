@@ -10,6 +10,37 @@
 #include "playerbot/strategy/values/ItemUsageValue.h"
 #include "playerbot/ServerFacade.h"
 #include "playerbot/strategy/values/SharedValueContext.h"
+#include <mutex>
+#include <map>
+
+// Silvermoon 1.8.26 (S: "Chino traveling to Stormwind popped sprint but standing still" - he was swinging at one Copper
+// Vein over and over, the loot refused each time, and never moved on): a 6th swing at the same node within 3 minutes (a vein takes 2-4)
+// is not made - the node is dropped and left alone for 10 minutes
+static std::mutex g_swingLock;
+static std::map<std::pair<uint32, uint32>, std::pair<uint32, time_t>> g_swings;    // (bot, node) -> (swings, first)
+static std::map<std::pair<uint32, uint32>, time_t> g_nodeBlocked;                  // (bot, node) -> until
+bool SilvermoonNodeBlocked(uint32 bot, uint32 node)
+{
+    std::lock_guard<std::mutex> guard(g_swingLock);
+    auto it = g_nodeBlocked.find({ bot, node });
+    return it != g_nodeBlocked.end() && time(nullptr) < it->second;
+}
+static bool SilvermoonSwingAllowed(uint32 bot, uint32 node)
+{
+    std::lock_guard<std::mutex> guard(g_swingLock);
+    time_t now = time(nullptr);
+    auto& entry = g_swings[{ bot, node }];
+    if (now - entry.second > 3 * MINUTE)
+        entry = { 0, now };
+    if (++entry.first <= 5)   // a copper vein takes 2-4 swings
+        return true;
+    g_nodeBlocked[{ bot, node }] = now + 10 * MINUTE;
+    entry = { 0, now };
+    if (g_nodeBlocked.size() > 5000)
+        for (auto it = g_nodeBlocked.begin(); it != g_nodeBlocked.end();)
+            it = it->second < now ? g_nodeBlocked.erase(it) : std::next(it);
+    return false;
+}
 
 
 using namespace ai;
@@ -146,6 +177,13 @@ bool OpenLootAction::DoLoot(LootObject& lootObject)
         // Silvermoon 1.8.18 (S: "concerned he's not mining the node fully"): your characters log each swing -
         // the node, their skill, and the node's state - so a vein left half-mined or a swing without a skill-up
         // shows in the log
+        if (go && !SilvermoonSwingAllowed(bot->GetGUIDLow(), go->GetGUIDLow()))
+        {
+            sLog.outBasic("Silvermoon: %s gives up on %s after 5 swings (left alone for 10 minutes)", bot->GetName(), go->GetGOInfo()->name);
+            AI_VALUE(LootObjectStack*, "available loot")->Remove(lootObject.guid);
+            RESET_AI_VALUE(LootObject, "loot target");
+            return false;
+        }
         bool cast = ai->HasSkill(SKILL_MINING) ? ai->CastSpell(MINING, bot) : false;
         if (ai::SilvermoonIsOwn(bot) && go)
             sLog.outBasic("Silvermoon: %s swings at %s (Mining %u, node state %u, loot state %u): %s", bot->GetName(), go->GetGOInfo()->name,

@@ -18,6 +18,7 @@ using namespace ai;
 using namespace MaNGOS;
 
 namespace ai { float SilvermoonGatherOrderFactor(uint32 guid, uint32 skill); bool SilvermoonIsOwn(Player* bot); uint32 SilvermoonNodeGuard(Player* bot, float x, float y, float z); }
+bool SilvermoonNodeBlocked(uint32 bot, uint32 node);   // LootAction.cpp (1.8.26)
 
 using namespace ai;
 
@@ -333,6 +334,8 @@ bool AddGatheringLootAction::AddLoot(Player* requester, ObjectGuid guid)
         gatheringDistanceToUse = std::max(gatheringDistanceToUse, 180.0f);   // 1.8.11 (S: "150-200 yards, visible to the client")
     // Silvermoon 1.8.14 (S: "Chino still pathing inside caves on gather"): the node scan sees through rock,
     // so nodes deep in a mob den were picked up in passing - the same den check as the gather routes applies
+    if (loot.skillId == SKILL_MINING && SilvermoonNodeBlocked(bot->GetGUIDLow(), wo->GetGUIDLow()))
+        return false;   // 1.8.26: given up on after 5 swings
     if (loot.skillId && (loot.skillId == SKILL_MINING || loot.skillId == SKILL_HERBALISM) &&
         !bot->GetMap()->GetTerrain()->IsOutdoors(wo->GetPositionX(), wo->GetPositionY(), wo->GetPositionZ()) &&   // 1.8.25 (S: Chino walked past a visible copper vein): only nodes indoors (caves) get the den check; outdoors the live-mob check below decides
         SilvermoonNodeGuard(bot, wo->GetPositionX(), wo->GetPositionY(), wo->GetPositionZ()) >= 3)
