@@ -174,7 +174,7 @@ uint32 MoneyNeededForValue::Calculate()
         {
             float deposit = float(item->GetProto()->SellPrice * item->GetCount() * (time / MIN_AUCTION_TIME));
 
-            deposit = deposit * 15 * 3.0f / 100.0f;
+            deposit = deposit * 15 / 100.0f;   // Silvermoon 1.8.25: faction AH rate (was the neutral 3x)
 
             float min_deposit = float(sWorld.getConfig(CONFIG_UINT32_AUCTION_DEPOSIT_MIN));
 
@@ -190,7 +190,7 @@ uint32 MoneyNeededForValue::Calculate()
         {
             float deposit = float(item->GetProto()->SellPrice * item->GetCount() * (time / MIN_AUCTION_TIME));
 
-            deposit = deposit * 15 * 3.0f / 100.0f;
+            deposit = deposit * 15 / 100.0f;   // Silvermoon 1.8.25: faction AH rate (was the neutral 3x)
 
             float min_deposit = float(sWorld.getConfig(CONFIG_UINT32_AUCTION_DEPOSIT_MIN));
 

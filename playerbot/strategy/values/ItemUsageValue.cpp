@@ -1224,7 +1224,10 @@ uint32 ItemUsageValue::GetAhDepositCost(ItemPrototype const* proto, uint32 count
 
     float deposit = float(proto->SellPrice * count * (time / MIN_AUCTION_TIME));
 
-    deposit = deposit * 15 * 3.0f / 100.0f;
+    // Silvermoon 1.8.25 (S: "why aren't blues getting posted to the AH"): the faction auction houses take 15% (live
+    // auctions show deposits of 0.6x the vendor price for 8 hours); the "* 3" here priced every deposit at the neutral
+    // houses' 3x rate, so bots thought a blue cost 1.8x its vendor price to list and held it
+    deposit = deposit * 15 / 100.0f;
 
     float min_deposit = float(sWorld.getConfig(CONFIG_UINT32_AUCTION_DEPOSIT_MIN));
 
@@ -2277,6 +2280,14 @@ uint32 ItemUsageValue::GetBotBuyPrice(ItemPrototype const* proto, Player* bot)
 
 uint32 ItemUsageValue::GetBotSellPrice(ItemPrototype const* proto, Player* bot)
 {
+    // Silvermoon 1.8.25 (S: "why aren't bots buying gear upgrades still" - level 20-29 gear on the AH averaged 56 silver
+    // while bots of those levels held 22): random bots price green gear at 1.75x its vendor price and blue at 2.25x,
+    // so the bots it's meant for can buy it
+    if (bot && sRandomPlayerbotMgr.IsRandomBot(bot) && !SilvermoonIsOwn(bot) && proto->SellPrice &&
+        (proto->Class == ITEM_CLASS_WEAPON || proto->Class == ITEM_CLASS_ARMOR) &&
+        (proto->Quality == ITEM_QUALITY_UNCOMMON || proto->Quality == ITEM_QUALITY_RARE))
+        return proto->SellPrice * (proto->Quality == ITEM_QUALITY_RARE ? 225 : 175) / 100;
+
     //should never sell for less than sell to vendor price
     return std::max(
         static_cast<uint32>((GetItemBaseValue(proto) + 1) * sRandomPlayerbotMgr.GetSellMultiplier(bot)),
