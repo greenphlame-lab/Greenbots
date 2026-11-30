@@ -1649,6 +1649,33 @@ namespace
         sLog.outBasic("Silvermoon: cross-profession orders: %u bots want %u kinds of material from other professions", buyers, uint32(g_crossWants.size()));
     }
 
+    // 1.8.21 (S: "blacksmiths should always actively make and supply things like this to the AH, as should other
+    // professions"): items one profession makes that another profession's recipes use (Silver Rods, bars, bolts of
+    // cloth, leather...), kept in stock on the bot's own auction house: a bot with the recipe, in a capital, makes
+    // one when fewer than 2 are listed there and it holds none itself - and posts it (the item rules call it AH)
+    bool CrossSupply(Player* bot, uint32 itemId)
+    {
+        static std::once_flag once;
+        static std::set<uint32> used;
+        std::call_once(once, []()
+        {
+            for (auto const& entry : Cross().needs)
+                for (auto const& item : entry.second)
+                    used.insert(item.first);
+        });
+        if (!used.count(itemId) || SilvermoonSoldByVendor(itemId) || bot->GetItemCount(itemId) > 0 || !sRandomPlayerbotMgr.IsRandomBot(bot))
+            return false;
+        AuctionHouseEntry const* houseEntry = AuctionHouseMgr::GetAuctionHouseEntry(bot);
+        AuctionHouseObject* house = houseEntry ? sAuctionMgr.GetAuctionsMap(houseEntry) : nullptr;
+        if (!house)
+            return false;
+        uint32 listed = 0;
+        for (auto const& entry : house->GetAuctions())
+            if (entry.second && entry.second->itemTemplate == itemId && ++listed >= 2)
+                return false;
+        return true;
+    }
+
     // another bot of its faction wants what this recipe makes (and this bot isn't one of the buyers)
     bool CrossWanted(Player* bot, uint32 itemId)
     {
@@ -1882,7 +1909,8 @@ static bool SilvermoonCraftPass(Player* bot, bool allowBuying)
                     for (uint8 i = 0; i < MAX_SPELL_TOTEMS && !ownTool; ++i)
                         if (os->Totem[i] == itemId)
                             ownTool = true;
-        if (!skillUp && !upgrade && !forSale && !forOthers && !ownTool)
+        bool forSupply = !skillUp && !upgrade && !forSale && !forOthers && !ownTool && inCapital && CrossSupply(bot, itemId);
+        if (!skillUp && !upgrade && !forSale && !forOthers && !ownTool && !forSupply)
             continue;
 
         // 1.8.14 (S: "are bots like Doorknob smart enough to know they need rods made by blacksmiths? I'm guessing
@@ -1949,7 +1977,7 @@ static bool SilvermoonCraftPass(Player* bot, bool allowBuying)
             bot->StoreNewItem(dest, itemId, true, Item::GenerateItemRandomPropertyId(itemId));
             bot->UpdateCraftSkill(spellId);
             ++crafted;
-            sLog.outBasic("Silvermoon: bot %s crafted %s (%s)", bot->GetName(), proto->Name1, upgrade ? "gear for itself" : skillUp ? "skill-up" : forOthers ? "for another profession" : "to sell");
+            sLog.outBasic("Silvermoon: bot %s crafted %s (%s)", bot->GetName(), proto->Name1, upgrade ? "gear for itself" : skillUp ? "skill-up" : forOthers ? "for another profession" : forSupply ? "to stock the AH for other professions" : "to sell");
             // the same recipe again while it still gives skill-ups and the materials last (S: stacks
             // of Linen Cloth become bandages until they stop skilling First Aid)
             while (skillUp && crafted < 20 && ShouldCraftSpellValue::SpellGivesSkillUp(spellId, bot))
