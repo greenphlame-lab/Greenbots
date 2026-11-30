@@ -978,6 +978,7 @@ void ai::SilvermoonLevelPass(Player* bot)
     // 1.8.1 (S: "level First Aid" made a few bandages and the character ran off with materials left):
     // a pass keeps going round its recipes while something still gets made - up to 60 crafts -
     // instead of stopping after 5
+    for (int phase = 0; phase < 2 && !crafted; ++phase)   // 1.8.27: 0 = the profession's recipes, 1 = smelting too
     for (uint32 round = 0; round < 60; ++round)
     {
     uint32 craftedBefore = crafted;
@@ -989,26 +990,11 @@ void ai::SilvermoonLevelPass(Player* bot)
         // 1.8.20 (S: yes to smelting - Aldrido, levelling Blacksmithing, carried 10 Copper Ore and no bars): a miner
         // levelling Blacksmithing or Engineering smelts its ore into bars at a forge, skill-up or not
         bool smelt = skill == SKILL_MINING && (skills.count(SKILL_BLACKSMITHING) || skills.count(SKILL_ENGINEERING));
-        // 1.8.26 (S: "fix crafting" - Aldrido cast Copper Bar 105 times and Hexxa Tin Bar 53 in 95 minutes, with no
-        // Blacksmithing skill-ups): smelting only for bars a skill-up recipe it's levelling needs, up to 3 recipes' worth
-        if (smelt)
-        {
-            SpellEntry const* ss = sServerFacade.LookupSpellInfo(spellId);
-            uint32 bar = ss && ss->Effect[0] == SPELL_EFFECT_CREATE_ITEM ? ss->EffectItemType[0] : 0;
-            uint32 need = 0;
-            for (uint32 other : spells)
-            {
-                uint32 os = SkillOfSpell(other);
-                if (!bar || other == spellId || !os || os == SKILL_MINING || !skills.count(os) || !ShouldCraftSpellValue::SpellGivesSkillUp(other, bot))
-                    continue;
-                if (SpellEntry const* oe = sServerFacade.LookupSpellInfo(other))
-                    for (uint8 r = 0; r < MAX_SPELL_REAGENTS; ++r)
-                        if (oe->Reagent[r] > 0 && uint32(oe->Reagent[r]) == bar)
-                            need = std::max<uint32>(need, oe->ReagentCount[r] * 3);
-            }
-            if (!need || bot->GetItemCount(bar) >= need)
-                smelt = false;
-        }
+        // 1.8.27 (S: "they can smelt bars they don't need - they need copper and tin to smelt things like bronze"):
+        // smelting comes second - a pass first tries every recipe of the profession it's levelling, and smelts only
+        // when none of those can be made right now (Aldrido cast 105 Copper Bars in 95 minutes and no Blacksmithing)
+        if (smelt && phase == 0)
+            smelt = false;
         if (!skill || (!smelt && (!skills.count(skill) || !ShouldCraftSpellValue::SpellGivesSkillUp(spellId, bot))))
             continue;
         SpellEntry const* spell = sServerFacade.LookupSpellInfo(spellId);
