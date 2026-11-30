@@ -1254,6 +1254,25 @@ static const std::set<uint32> g_silvermoonTraders = { 2165 /* Clumsyradish, Alli
 static std::mutex g_traderLock;
 static std::map<uint32, std::map<uint32, uint32>> g_traderBought;   // guid -> item -> unit price paid
 
+// 1.8.20 (S: "if an item doesn't sell once, have the bot scoop from mailbox and tag it to be vendored instead"):
+// items taken from an expired-auction letter, per bot, for 12 hours
+static std::mutex g_unsoldLock;
+static std::map<std::pair<uint32, uint32>, time_t> g_unsold;
+void SilvermoonTagUnsold(uint32 guid, uint32 itemId)
+{
+    std::lock_guard<std::mutex> guard(g_unsoldLock);
+    g_unsold[{ guid, itemId }] = time(nullptr) + 12 * HOUR;
+    if (g_unsold.size() > 20000)
+        for (auto it = g_unsold.begin(); it != g_unsold.end();)
+            it = it->second < time(nullptr) ? g_unsold.erase(it) : std::next(it);
+}
+bool SilvermoonUnsoldTagged(uint32 guid, uint32 itemId)
+{
+    std::lock_guard<std::mutex> guard(g_unsoldLock);
+    auto it = g_unsold.find({ guid, itemId });
+    return it != g_unsold.end() && it->second >= time(nullptr);
+}
+
 bool SilvermoonTraderHolds(uint32 guid, uint32 itemId)
 {
     if (!g_silvermoonTraders.count(guid))

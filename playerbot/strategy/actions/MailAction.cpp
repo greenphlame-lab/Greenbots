@@ -4,6 +4,7 @@
 #include "MailAction.h"
 #include "playerbot/PlayerbotAIConfig.h"
 #include "playerbot/Helpers.h"
+void SilvermoonTagUnsold(uint32 guid, uint32 itemId);   // SilvermoonMgr.cpp (1.8.20)
 
 using namespace ai;
 
@@ -114,6 +115,16 @@ public:
         }
         else if (mail->has_items)
         {
+            // 1.8.20 (S: "if an item doesn't sell once, have the bot scoop it from the mailbox and tag it to be
+            // vendored instead"): an auction letter "<item>:<suffix>:3" is an expired auction (4: cancelled)
+            if (mail->messageType == MAIL_AUCTION)
+            {
+                size_t colon = mail->subject.rfind(':');
+                std::string answer = colon == std::string::npos ? "" : mail->subject.substr(colon + 1);
+                if (answer == "3" || answer == "4")
+                    for (MailItemInfo const& info : mail->items)
+                        SilvermoonTagUnsold(bot->GetGUIDLow(), info.item_template);
+            }
             std::list<uint32> guids;
             for (MailItemInfoVec::iterator i = mail->items.begin(); i != mail->items.end(); ++i)
             {

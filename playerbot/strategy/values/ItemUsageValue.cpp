@@ -135,6 +135,7 @@ static bool SilvermoonKeepForRepair(Player* bot, ItemPrototype const* proto, Ite
 }
 
 bool SilvermoonTraderHolds(uint32 guid, uint32 itemId);   // SilvermoonMgr.cpp (1.8.11 AH traders)
+bool SilvermoonUnsoldTagged(uint32 guid, uint32 itemId);  // SilvermoonMgr.cpp (1.8.20)
 
 ItemUsage ItemUsageValue::Calculate()
 {
@@ -144,6 +145,16 @@ ItemUsage ItemUsageValue::Calculate()
         ItemQualifier tq(qualifier, false);
         if (SilvermoonTraderHolds(bot->GetGUIDLow(), tq.GetId()))
             return ItemUsage::ITEM_USAGE_KEEP;
+        // 1.8.20 (S): came back from the auction house unsold once - a random bot vendors it now (unless it can wear
+        // it or a quest needs it: those keep their usage)
+        if (sRandomPlayerbotMgr.IsRandomBot(bot) && !SilvermoonIsOwn(bot) && SilvermoonUnsoldTagged(bot->GetGUIDLow(), tq.GetId()))
+        {
+            ItemUsage stock = CalculateStock();
+            if (stock == ItemUsage::ITEM_USAGE_EQUIP || stock == ItemUsage::ITEM_USAGE_QUEST || stock == ItemUsage::ITEM_USAGE_USE ||
+                stock == ItemUsage::ITEM_USAGE_AMMO || stock == ItemUsage::ITEM_USAGE_SKILL)
+                return stock;
+            return ItemUsage::ITEM_USAGE_VENDOR;
+        }
     }
     ItemUsage usage = CalculateStock();
     if (usage == ItemUsage::ITEM_USAGE_VENDOR || usage == ItemUsage::ITEM_USAGE_AH || usage == ItemUsage::ITEM_USAGE_BROKEN_AH ||
