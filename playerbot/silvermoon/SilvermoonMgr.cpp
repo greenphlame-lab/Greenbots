@@ -5631,7 +5631,7 @@ bool RandomPlayerbotMgr::SilvermoonConsoleCommand(ChatHandler* handler, char con
         sRandomPlayerbotMgr.ForEachPlayerbot([&](Player* p)
         {
             if (p && p->IsInWorld() && p->IsAlive() && !p->InBattleGround() && p->GetMap() && p->GetMap()->IsContinent() &&
-                IsAlliance(p->getRace()) == alliance && p->GetLevel() >= d.minLevel + 2 && p->GetLevel() <= d.maxLevel - 1 && // Silvermoon: +2, the 13-14s kept dying to the Searing Blade; 1.8.19: and 1 under the top (S: an upper cap)
+                IsAlliance(p->getRace()) == alliance && p->GetLevel() >= d.minLevel + 1 && p->GetLevel() <= d.maxLevel && // Silvermoon: +2, the 13-14s kept dying to the Searing Blade; 1.8.19: and 1 under the top (S: an upper cap)
                 p->GetPlayerbotAI() && !p->GetPlayerbotAI()->HasRealPlayerMaster() &&
                 !sRandomPlayerbotMgr.SilvermoonDungeonOf(p->GetGUIDLow())) // already on a dungeon run: leave that party alone
                 pool.push_back(p);
@@ -5642,8 +5642,12 @@ bool RandomPlayerbotMgr::SilvermoonConsoleCommand(ChatHandler* handler, char con
         int32 ideal = int32(d.minLevel + d.maxLevel) / 2 + 1;
         std::sort(pool.begin(), pool.end(), [ideal](Player* a, Player* b)
         {
-            int32 da = std::abs(int32(a->GetLevel()) - ideal), db = std::abs(int32(b->GetLevel()) - ideal);
-            return da != db ? da < db : a->GetLevel() > b->GetLevel();
+            // 1.8.23 (S: "too restrictive - SMGY doesn't need only 30s, should be a range"): everyone within 3 levels
+            // of the sweet spot counts the same (a mix across the range); only the edges come after them
+            int32 da = std::max(0, std::abs(int32(a->GetLevel()) - ideal) - 3), db = std::max(0, std::abs(int32(b->GetLevel()) - ideal) - 3);
+            if (da != db)
+                return da < db;
+            return (a->GetGUIDLow() * 2654435761u) < (b->GetGUIDLow() * 2654435761u);   // shuffled, not highest first
         });
         std::vector<Player*> party;
         auto take = [&](std::function<bool(Player*)> want)
