@@ -1842,7 +1842,10 @@ static bool SilvermoonCraftPass(Player* bot, bool allowBuying)
                 break;
             if (!bot->HasSkill(t.skill) || bot->GetSkillValuePure(t.skill) < t.skillValue || bot->GetLevel() < t.level || bot->HasSpell(t.spell))
                 continue;
-            if (t.rank ? uint64(t.cost) > SilvermoonSpendMoney(bot) : (!inCapital || uint64(t.cost) * 20 >= SilvermoonSpendMoney(bot)))
+            // 1.8.21 (S: Doorknob at Enchanting 100 needs the Runed Silver Rod recipe): a master crafter's recipes - its
+            // whole job - may take up to half its spending money
+            uint64 recipeShare = SilvermoonIsMasterCrafter(bot->GetGUIDLow()) ? 2 : 20;
+            if (t.rank ? uint64(t.cost) > SilvermoonSpendMoney(bot) : (!inCapital || uint64(t.cost) * recipeShare >= SilvermoonSpendMoney(bot)))
                 continue; // rank (1.6.21): any spending money above the repair fund; recipe: in a capital, under 5% of its money
             bot->ModifyMoney(-int32(t.cost));
             bot->learnSpell(t.spell, false);
@@ -1871,7 +1874,15 @@ static bool SilvermoonCraftPass(Player* bot, bool allowBuying)
         bool forSale = RandomPlayerbotMgr::SilvermoonIsCrafter(bot->GetGUIDLow()) && proto->Quality >= ITEM_QUALITY_UNCOMMON &&
             proto->InventoryType != INVTYPE_NON_EQUIP && bot->GetItemCount(itemId) < 2;
         bool forOthers = CrossWanted(bot, itemId);   // 1.8.12: another profession needs it
-        if (!skillUp && !upgrade && !forSale && !forOthers)
+        // 1.8.21 (S: Doorknob needs a Runed Silver Rod): a tool its own recipes need and it can make itself - made first
+        bool ownTool = false;
+        if (!bot->HasItemCount(itemId, 1))
+            for (uint32 other : spells)
+                if (SpellEntry const* os = sServerFacade.LookupSpellInfo(other))
+                    for (uint8 i = 0; i < MAX_SPELL_TOTEMS && !ownTool; ++i)
+                        if (os->Totem[i] == itemId)
+                            ownTool = true;
+        if (!skillUp && !upgrade && !forSale && !forOthers && !ownTool)
             continue;
 
         // 1.8.14 (S: "are bots like Doorknob smart enough to know they need rods made by blacksmiths? I'm guessing
