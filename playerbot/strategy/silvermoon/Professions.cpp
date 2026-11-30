@@ -974,6 +974,7 @@ void ai::SilvermoonLevelPass(Player* bot)
     std::vector<uint32> spells = context->GetValue<std::vector<uint32>>("craft spells")->Get();
     uint32 crafted = 0;
     uint32 wantItem = 0;          // a vendor material it still needs
+    GameObject* pendingWalk = nullptr;   // 1.8.26: a station to walk to, once nothing can be made where it stands
     // 1.8.1 (S: "level First Aid" made a few bandages and the character ran off with materials left):
     // a pass keeps going round its recipes while something still gets made - up to 60 crafts -
     // instead of stopping after 5
@@ -1090,17 +1091,15 @@ void ai::SilvermoonLevelPass(Player* bot)
         }
         if (!itemId)
             continue;
+        // 1.8.26 (S: "fix crafting" - Aldrido walked to a forge 204 times in 4 hours and Hexxa 100, each walk followed by
+        // a single cast: smelting needs the forge and Blacksmithing the anvil, and every pass walked to whichever the
+        // first recipe needed - one craft, then back across the room): a recipe whose station is elsewhere waits while
+        // anything else can be made right here; the walk happens only when nothing can
         if (walkTo)
         {
-            float angle = walkTo->GetAngle(bot);
-            float tx = walkTo->GetPositionX() + std::cos(angle) * 3.0f, ty = walkTo->GetPositionY() + std::sin(angle) * 3.0f;
-            float tz = walkTo->GetPositionZ();
-            bot->UpdateAllowedPositionZ(tx, ty, tz);
-            ai->GetAiObjectContext()->GetValue<int>("manual int", "silvermoon goal retry at")->Set(int(time(nullptr) + 30));
-            bot->GetMotionMaster()->MovePoint(0, tx, ty, tz, FORCED_MOVEMENT_RUN);
-            sLog.outBasic("Silvermoon: %s walks to %s to level a profession (%u yards, materials in the bags)", bot->GetName(), walkTo->GetGOInfo()->name, uint32(bot->GetDistance(walkTo)));
-            crafted = 60;                                    // next pass, there
-            break;
+            if (!pendingWalk)
+                pendingWalk = walkTo;
+            continue;
         }
         // 1.8.12 (S: "used everything in inventory and got skill ups without being near fire, improperly fast,
         // without visible craft animation"): a real cast now - its cast time and animation, and the fire,
@@ -1120,6 +1119,17 @@ void ai::SilvermoonLevelPass(Player* bot)
     }
     if (crafted == craftedBefore || crafted >= 60)
         break;                       // nothing more it can make right now
+    }
+    if (!crafted && pendingWalk)
+    {
+        float angle = pendingWalk->GetAngle(bot);
+        float tx = pendingWalk->GetPositionX() + std::cos(angle) * 3.0f, ty = pendingWalk->GetPositionY() + std::sin(angle) * 3.0f;
+        float tz = pendingWalk->GetPositionZ();
+        bot->UpdateAllowedPositionZ(tx, ty, tz);
+        ai->GetAiObjectContext()->GetValue<int>("manual int", "silvermoon goal retry at")->Set(int(time(nullptr) + 30));
+        bot->GetMotionMaster()->MovePoint(0, tx, ty, tz, FORCED_MOVEMENT_RUN);
+        sLog.outBasic("Silvermoon: %s walks to %s to level a profession (%u yards, materials in the bags)", bot->GetName(), pendingWalk->GetGOInfo()->name, uint32(bot->GetDistance(pendingWalk)));
+        return;                      // next pass, there
     }
     // nothing to craft right now and a vendor material is missing: go to a vendor that sells it
     // 1.8.26 (S: status check - Doorknob flew between Hillsbrad and Ironforge 11 times in 5 hours "for Lesser Magic
