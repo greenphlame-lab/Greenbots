@@ -1506,6 +1506,25 @@ bool SilvermoonRepairNearby(Player* bot)
         if (u->GetTypeId() != TYPEID_UNIT || !u->IsAlive() || !u->HasFlag(UNIT_NPC_FLAGS, UNIT_NPC_FLAG_REPAIR) || bot->CanAttack(u))
             continue;
         float discount = bot->GetReputationPriceDiscount((Creature*)u);
+        // 1.8.24 (S: "sell all greys, not delete - vend all greys before they repair"): every repairer is a vendor too;
+        // the bot's grey items are sold to it first, in reach, so the repair has that money behind it
+        if (u->HasFlag(UNIT_NPC_FLAGS, UNIT_NPC_FLAG_VENDOR) && bot->GetDistance(u) <= INTERACTION_DISTANCE && bot->GetPlayerbotAI())
+        {
+            uint32 m0 = bot->GetMoney(), n = 0;
+            for (Item* item : bot->GetPlayerbotAI()->InventoryParseItems("all", IterateItemsMask::ITERATE_ITEMS_IN_BAGS))
+                if (item && item->GetProto() && item->GetProto()->Quality == ITEM_QUALITY_POOR && item->GetProto()->SellPrice)
+                {
+                    WorldPacket p;
+                    p << u->GetObjectGuid() << item->GetObjectGuid() << uint32(item->GetCount());
+                    bot->GetSession()->HandleSellItemOpcode(p);
+                    ++n;
+                }
+            if (bot->GetMoney() > m0)
+            {
+                silvermoon::Ledger(silvermoon::LG_SELL) += bot->GetMoney() - m0;
+                sLog.outBasic("Silvermoon: bot %s sold %u grey items to %s before repairing (%u copper)", bot->GetName(), n, u->GetName(), bot->GetMoney() - m0);
+            }
+        }
         uint32 before = bot->GetMoney();
         // weapons, then (S, 1.6.20) chest, legs, head, shoulders, hands and feet: a partial repair
         // when it can't pay for everything
@@ -4386,17 +4405,6 @@ static bool SilvermoonSellInPassing(Player* player)
         sRandomPlayerbotMgr.SilvermoonDungeonOf(player->GetGUIDLow()))
         return false;
     AiObjectContext* context = ai->GetAiObjectContext();
-    Creature* vendor = nullptr;
-    float best = 30.0f;
-    for (ObjectGuid const& g : context->GetValue<std::list<ObjectGuid>>("nearest npcs")->Get())
-        if (Creature* c = player->GetMap()->GetCreature(g))
-            if (c->IsAlive() && c->HasFlag(UNIT_NPC_FLAGS, UNIT_NPC_FLAG_VENDOR) && !c->IsEnemy(player) && player->GetDistance(c) < best)
-            {
-                vendor = c;
-                best = player->GetDistance(c);
-            }
-    if (!vendor)
-        return false;
     uint32 level = player->GetLevel();
     bool broke = player->GetMoney() < level * level * 20;
     uint32 freeSlots = 0, slots = 0;
@@ -4412,6 +4420,26 @@ static bool SilvermoonSellInPassing(Player* player)
             }
     bool full = freeSlots * 4 < slots;
     bool tight = broke || full;
+    // 1.8.24 (S: "yes" to vendor trips): short of money or bags 75% full, a bot walks to a vendor up to 150 yards away
+    // (was only one it passed within 30)
+    float range = tight ? 150.0f : 30.0f;
+    Creature* vendor = nullptr;
+    float best = range;
+    {
+        std::list<Unit*> near;
+        MaNGOS::AnyUnitInObjectRangeCheck check(player, range);
+        MaNGOS::UnitListSearcher<MaNGOS::AnyUnitInObjectRangeCheck> searcher(near, check);
+        Cell::VisitAllObjects(player, searcher, range);
+        for (Unit* u : near)
+            if (u->GetTypeId() == TYPEID_UNIT && u->IsAlive() && u->HasFlag(UNIT_NPC_FLAGS, UNIT_NPC_FLAG_VENDOR) && !u->IsEnemy(player) &&
+                !player->CanAttack(u) && player->GetDistance(u) < best)
+            {
+                vendor = (Creature*)u;
+                best = player->GetDistance(u);
+            }
+    }
+    if (!vendor)
+        return false;
     std::vector<Item*> toSell;
     for (Item* item : ai->InventoryParseItems("all", IterateItemsMask::ITERATE_ITEMS_IN_BAGS))
     {

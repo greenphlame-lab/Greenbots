@@ -120,6 +120,11 @@ bool SmartDestroyItemAction::Execute(Event& event)
         {
             if (HAS_AI_VALUE2("force item usage", item))
                 continue;
+            // Silvermoon 1.8.24 (S: "sell all greys, not delete"): grey items are kept for the vendor trip (a bot with
+            // bags 75% full walks to one) - only with the bags completely full is one thrown away
+            if (ItemPrototype const* gp = sObjectMgr.GetItemPrototype(item))
+                if (gp->Quality == ITEM_QUALITY_POOR && gp->SellPrice && bagSpace < 100)
+                    continue;
 
             FindItemByIdVisitor visitor(item);
             DestroyItem(&visitor, requester);
