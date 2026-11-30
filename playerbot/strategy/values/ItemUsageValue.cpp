@@ -136,6 +136,7 @@ static bool SilvermoonKeepForRepair(Player* bot, ItemPrototype const* proto, Ite
 
 bool SilvermoonTraderHolds(uint32 guid, uint32 itemId);   // SilvermoonMgr.cpp (1.8.11 AH traders)
 bool SilvermoonUnsoldTagged(uint32 guid, uint32 itemId);  // SilvermoonMgr.cpp (1.8.20)
+uint32 SilvermoonEnchantMatPrice(uint32 itemId);          // below (1.8.21)
 
 ItemUsage ItemUsageValue::Calculate()
 {
@@ -673,6 +674,11 @@ if ((proto->Class == ITEM_CLASS_PROJECTILE ||
     //KEEP
     if (proto->Quality >= ITEM_QUALITY_EPIC && sPlayerbotAIConfig.botsSaveEpics && !sRandomPlayerbotMgr.IsRandomBot(bot))
         return ItemUsage::ITEM_USAGE_KEEP;
+
+    // Silvermoon 1.8.21: enchanting materials the bot's own professions don't use (those were kept above) go to the
+    // auction house - not to the bank for later - while the deposit is payable; otherwise they wait in the bags
+    if (sRandomPlayerbotMgr.IsRandomBot(bot) && !SilvermoonIsOwn(bot) && !proto->SellPrice && SilvermoonEnchantMatPrice(itemId))
+        return GetAhDepositCost(proto, 1) <= bot->GetMoney() ? ItemUsage::ITEM_USAGE_AH : ItemUsage::ITEM_USAGE_KEEP;
 
     //BANK - items for future use
     if (!ai->HasActivePlayerMaster() && sRandomPlayerbotMgr.IsFreeBot(bot))
@@ -2192,8 +2198,45 @@ double ItemUsageValue::GetLevelPriceMultiplier(ItemPrototype const* proto)
     return 0.5 + exp(x / 60) / 2;
 }
 
+// Silvermoon 1.8.21 (S: "nobody is posting enchanting materials to the AH"): dusts, essences and shards have no vendor
+// price in 1.12, so every price rule here came out 0 and they were never posted - 1,294 Strange Dust, 184 Greater
+// Magic Essence and the rest sat in bots' bags and banks. They get a fixed base price (copper, per item) instead.
+uint32 SilvermoonEnchantMatPrice(uint32 itemId)
+{
+    switch (itemId)
+    {
+        case 10940: return 300;    // Strange Dust
+        case 11083: return 1000;   // Soul Dust
+        case 11137: return 2500;   // Vision Dust
+        case 11176: return 5000;   // Dream Dust
+        case 16204: return 8000;   // Illusion Dust
+        case 10938: return 500;    // Lesser Magic Essence
+        case 10939: return 1500;   // Greater Magic Essence
+        case 10998: return 1500;   // Lesser Astral Essence
+        case 11082: return 4000;   // Greater Astral Essence
+        case 11134: return 4000;   // Lesser Mystic Essence
+        case 11135: return 8000;   // Greater Mystic Essence
+        case 11174: return 7000;   // Lesser Nether Essence
+        case 11175: return 15000;  // Greater Nether Essence
+        case 16202: return 12000;  // Lesser Eternal Essence
+        case 16203: return 25000;  // Greater Eternal Essence
+        case 10978: return 1500;   // Small Glimmering Shard
+        case 11084: return 3000;   // Large Glimmering Shard
+        case 11138: return 3000;   // Small Glowing Shard
+        case 11139: return 5000;   // Large Glowing Shard
+        case 11177: return 6000;   // Small Radiant Shard
+        case 11178: return 10000;  // Large Radiant Shard
+        case 14343: return 12000;  // Small Brilliant Shard
+        case 14344: return 30000;  // Large Brilliant Shard
+        default: return 0;
+    }
+}
+
 uint32 ItemUsageValue::GetItemBaseValue(ItemPrototype const* proto, uint8 maxReagentLevel)
 {
+    if (!proto->SellPrice)
+        if (uint32 fixed = SilvermoonEnchantMatPrice(proto->ItemId))
+            return fixed;
     if (proto->Quality == ItemQualities::ITEM_QUALITY_POOR)
     {
         return proto->SellPrice;
