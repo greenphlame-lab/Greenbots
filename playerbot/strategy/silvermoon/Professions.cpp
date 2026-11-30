@@ -652,6 +652,21 @@ void ai::SilvermoonAutoToggled(uint32 guid)
     sLog.outBasic("Silvermoon: character %u switched Auto, its Gather order is cancelled", guid);
 }
 
+// 1.8.26 (S: "unticking Auto while on a gather path should have stopped the gather order but didn't - I have to
+// untick it manually"): the switch hook above misses some ways Auto goes off. Every 10 seconds the panel pass also
+// checks each of your logged-in characters: on Manual with a Gather order more than 30 seconds old, it's cancelled.
+void ai::SilvermoonGatherAutoCheck(uint32 guid, bool autoOn)
+{
+    if (autoOn)
+        return;
+    std::lock_guard<std::mutex> guard(orderLock);
+    auto it = orders.find(guid);
+    if (it == orders.end() || !it->second.gather || time(nullptr) - it->second.gatherAt < 30)
+        return;
+    it->second.gather = 0;
+    sLog.outBasic("Silvermoon: character %u is on Manual, its Gather order is cancelled", guid);
+}
+
 std::string ai::SilvermoonProfPanel(Player* bot)
 {
     std::string out = "SMPROF\t";

@@ -2503,6 +2503,7 @@ void RandomPlayerbotMgr::SilvermoonUpdate(uint32 elapsed)
                                 SilvermoonSetAuto(g, false);             // you switched to Manual
                             lastSeen[g] = 'M';
                         }
+                        ai::SilvermoonGatherAutoCheck(g, me->GetPlayerbotAI() != nullptr);   // 1.8.26
                     }
             for (auto it = lastSeen.begin(); it != lastSeen.end();)
                 if (!realNow.count(it->first))
