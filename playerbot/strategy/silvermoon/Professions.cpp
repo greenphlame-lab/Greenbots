@@ -1000,24 +1000,19 @@ void ai::SilvermoonLevelPass(Player* bot)
             }
             if (toolMissing)
                 continue;
-            if (spell->RequiresSpellFocus)
-            {
-                GameObject* station = LevelStation(bot, spell->RequiresSpellFocus, 250.0f);
-                if (!station)
-                    continue;                                       // none near: another recipe
-                if (bot->GetDistance(station) > std::max(5.0f, float(station->GetGOInfo()->spellFocus.dist) - 1.0f))
-                {
-                    float angle = station->GetAngle(bot);
-                    float tx = station->GetPositionX() + std::cos(angle) * 3.0f, ty = station->GetPositionY() + std::sin(angle) * 3.0f;
-                    float tz = station->GetPositionZ();
-                    bot->UpdateAllowedPositionZ(tx, ty, tz);
-                    ai->GetAiObjectContext()->GetValue<int>("manual int", "silvermoon goal retry at")->Set(int(time(nullptr) + 30));
-                    bot->GetMotionMaster()->MovePoint(0, tx, ty, tz, FORCED_MOVEMENT_RUN);
-                    sLog.outBasic("Silvermoon: %s walks to %s to level a profession (%u yards)", bot->GetName(), station->GetGOInfo()->name, uint32(bot->GetDistance(station)));
-                    crafted = 60;                                    // next pass, there
-                    break;
-                }
-            }
+        }
+        // 1.8.20 (S: how are profs looking - Fallik and Aldrido walked to an anvil 30-90 yards away over and over and
+        // never cast): the walk came before the materials check, so a recipe whose bars weren't in the bags sent them
+        // to the anvil on every pass. The station is looked up here, and walked to only once the materials are in
+        // the bags (below).
+        GameObject* walkTo = nullptr;
+        if (spell->RequiresSpellFocus)
+        {
+            GameObject* station = LevelStation(bot, spell->RequiresSpellFocus, 250.0f);
+            if (!station)
+                continue;                                       // none near: another recipe
+            if (bot->GetDistance(station) > std::max(5.0f, float(station->GetGOInfo()->spellFocus.dist) - 1.0f))
+                walkTo = station;
         }
         uint32 itemId = spell->Effect[0] == SPELL_EFFECT_CREATE_ITEM ? spell->EffectItemType[0] : 0;
         // materials: what's missing, and whether a vendor sells all of it
@@ -1077,6 +1072,18 @@ void ai::SilvermoonLevelPass(Player* bot)
         }
         if (!itemId)
             continue;
+        if (walkTo)
+        {
+            float angle = walkTo->GetAngle(bot);
+            float tx = walkTo->GetPositionX() + std::cos(angle) * 3.0f, ty = walkTo->GetPositionY() + std::sin(angle) * 3.0f;
+            float tz = walkTo->GetPositionZ();
+            bot->UpdateAllowedPositionZ(tx, ty, tz);
+            ai->GetAiObjectContext()->GetValue<int>("manual int", "silvermoon goal retry at")->Set(int(time(nullptr) + 30));
+            bot->GetMotionMaster()->MovePoint(0, tx, ty, tz, FORCED_MOVEMENT_RUN);
+            sLog.outBasic("Silvermoon: %s walks to %s to level a profession (%u yards, materials in the bags)", bot->GetName(), walkTo->GetGOInfo()->name, uint32(bot->GetDistance(walkTo)));
+            crafted = 60;                                    // next pass, there
+            break;
+        }
         // 1.8.12 (S: "used everything in inventory and got skill ups without being near fire, improperly fast,
         // without visible craft animation"): a real cast now - its cast time and animation, and the fire,
         // anvil or forge it needs (no fire in reach: the cast fails and nothing is made). One cast per check.
